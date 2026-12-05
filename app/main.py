@@ -24,6 +24,7 @@ MAX_BODY_BYTES = 16 * 1024
 
 REQUESTS = Counter("http_requests_total", "HTTP requests", ["path", "status"])
 IN_FLIGHT = Gauge("generate_in_flight", "Generations running now")
+WAITING = Gauge("generate_waiting", "Requests waiting for a free slot")
 GEN_SECONDS = Histogram(
     "generate_seconds",
     "Time to finish a generation",
@@ -54,11 +55,15 @@ async def lifespan(app):
         raise RuntimeError("API_KEYS is not set")
     threads = int(os.environ.get("ORT_THREADS", "2"))
     s.limiter = RateLimiter(int(os.environ.get("RATE_LIMIT_PER_MIN", "60")))
-    s.sem = threading.BoundedSemaphore(
-        int(
-            os.environ.get("MAX_CONCURRENT") or max(1, (os.cpu_count() or 1) // threads)
-        )
+    slots = int(
+        os.environ.get("MAX_CONCURRENT") or max(1, (os.cpu_count() or 1) // threads)
     )
+    s.sem = threading.BoundedSemaphore(slots)
+    # waiters hold a thread-pool thread (about 40), so their number is capped
+    s.waiting = threading.BoundedSemaphore(
+        int(os.environ.get("MAX_WAITING") or 4 * slots)
+    )
+    s.queue_wait = float(os.environ.get("QUEUE_WAIT_S", "2"))
     s.timeout = float(os.environ.get("REQUEST_TIMEOUT_S", "30"))
     s.version = os.environ.get("MODEL_VERSION", "dev")
     s.engine = Engine(os.environ.get("MODEL_DIR", "weights"), threads)
@@ -172,8 +177,17 @@ def generate(req: GenerateRequest, request: Request, _key: str = Depends(authent
         raise HTTPException(
             422, f"prompt is {len(ids)} tokens, the limit is {MAX_CONTEXT - 1}"
         )
-    if not s.sem.acquire(blocking=False):
-        raise HTTPException(503, "server is busy", headers={"Retry-After": "1"})
+    busy = HTTPException(503, "server is busy", headers={"Retry-After": "1"})
+    if not s.waiting.acquire(blocking=False):
+        raise busy
+    WAITING.inc()
+    try:
+        got_slot = s.sem.acquire(timeout=s.queue_wait)
+    finally:
+        WAITING.dec()
+        s.waiting.release()
+    if not got_slot:
+        raise busy
     pieces = run(
         s,
         request.state.request_id,
@@ -192,19 +206,19 @@ def generate(req: GenerateRequest, request: Request, _key: str = Depends(authent
 
 
 @app.get("/health")
-def health():
+async def health():
     return {"status": "ok"}
 
 
 @app.get("/ready")
-def ready(request: Request):
+async def ready(request: Request):
     if not request.app.state.ready:
         raise HTTPException(503, "model is not ready")
     return {"status": "ready"}
 
 
 @app.get("/version")
-def version(request: Request):
+async def version(request: Request):
     return {
         "model": "Distil_50M_SLM",
         "version": getattr(request.app.state, "version", None),
@@ -212,5 +226,5 @@ def version(request: Request):
 
 
 @app.get("/metrics")
-def metrics():
+async def metrics():
     return Response(generate_latest(), media_type=CONTENT_TYPE_LATEST)

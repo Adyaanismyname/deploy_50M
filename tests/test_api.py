@@ -1,4 +1,6 @@
 import json
+import threading
+import time
 
 import numpy as np
 import pytest
@@ -145,17 +147,39 @@ def test_rate_limit_is_per_key(make_client):
         )
 
 
-def test_overload_returns_503_and_recovers(make_client):
-    with make_client(MAX_CONCURRENT=1) as c:
+def test_overload_returns_503_after_the_wait_and_recovers(make_client):
+    with make_client(MAX_CONCURRENT=1, QUEUE_WAIT_S=0.2) as c:
         c.app.state.sem.acquire()
+        start = time.monotonic()
         r = c.post("/v1/generate", json={"prompt": "hi"}, headers=KEY)
         assert r.status_code == 503 and r.headers["retry-after"] == "1"
+        assert time.monotonic() - start >= 0.2
         c.app.state.sem.release()
         for _ in range(2):  # the slot is given back after each request
             assert (
                 c.post("/v1/generate", json={"prompt": "hi"}, headers=KEY).status_code
                 == 200
             )
+
+
+def test_request_waits_for_a_free_slot(make_client):
+    with make_client(MAX_CONCURRENT=1, QUEUE_WAIT_S=5) as c:
+        c.app.state.sem.acquire()
+        threading.Timer(0.3, c.app.state.sem.release).start()
+        r = c.post("/v1/generate", json={"prompt": "hi"}, headers=KEY)
+        assert r.status_code == 200
+
+
+def test_too_many_waiters_are_rejected_at_once(make_client):
+    with make_client(MAX_CONCURRENT=1, MAX_WAITING=0, QUEUE_WAIT_S=5) as c:
+        c.app.state.sem.acquire()
+        start = time.monotonic()
+        assert (
+            c.post("/v1/generate", json={"prompt": "hi"}, headers=KEY).status_code
+            == 503
+        )
+        assert time.monotonic() - start < 1
+        assert c.get("/health").status_code == 200
 
 
 def test_sampling():
