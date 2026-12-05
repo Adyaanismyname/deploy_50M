@@ -86,11 +86,10 @@ Each phase ends with something working and measured. Phases 1–5 make a project
 
 **Done when:** `make test` passes on a fresh clone and CI runs on every PR.
 
-### Phase 1: Model, data and evaluation (1–2 days)
-- `training/distill.ipynb` on Kaggle (2× T4): teacher → 50M student. It saves a checkpoint every N steps and resumes after the session is cut off.
-- Golden test set: `eval/golden.jsonl` (500–1000 labeled examples), frozen and versioned.
-- `eval/run_eval.py` → writes `eval/baseline.json` (quality metric, size, latency).
-- Push to HF Hub as `v1.0.0` with a **model card**: intended use, training data, metrics, limitations, known biases.
+### Phase 1: Model and evaluation (done)
+- The model is already trained: weights come from the Hugging Face Hub (`adyaanahmed/Distil_50M_SLM`) and the training code lives in the `Distil_50M_SLM` repo. Nothing is trained here.
+- Golden set: `eval/golden.json`, frozen. 980 zero-shot items (ARC-Easy 250, HellaSwag 250, SciQ 230, LAMBADA 250) plus 150k characters of WikiText test for bits-per-byte.
+- `eval/run_eval.py` writes `eval/baseline.json` (quality, size, latency) for the instruction-tuned model, which is the one we serve.
 
 **Done when:** anyone can run `make eval` and get the same numbers as `baseline.json` (within noise).
 

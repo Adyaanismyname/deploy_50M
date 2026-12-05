@@ -19,3 +19,4 @@ extend-exclude = "hybrid50m"
 [tool.mypy]
 exclude = ["hybrid50m"]
 mypy_path = "hybrid50m"
+ignore_missing_imports = true

@@ -4,7 +4,7 @@ setup:
 	uv sync
 
 eval:
-	uv run python eval/run_eval.py
+	PYTHONPATH=hybrid50m uv run python eval/run_eval.py
 
 serve:
 	docker compose -f deploy/docker-compose.yml up --build
