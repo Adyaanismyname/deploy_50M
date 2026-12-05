@@ -4,8 +4,48 @@ jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v5
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2
       - run: uv sync
       - run: make lint
       - run: make test
+
+  eval-gate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2
+      - run: uv sync
+      - uses: actions/cache@v6.1.0
+        with:
+          path: weights
+          key: weights-${{ hashFiles('weights.env') }}
+      - run: make weights
+      - run: make gate
+      - uses: actions/upload-artifact@v7.0.2
+        if: always()
+        with:
+          name: eval-result
+          path: eval/ci.json
+
+  image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: deploy/Dockerfile
+          load: true
+          tags: deploy-50m:ci
+      - uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          image-ref: deploy-50m:ci
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: 1
+      - uses: anchore/sbom-action@v0.24.4
+        with:
+          image: deploy-50m:ci
+          artifact-name: sbom.spdx.json

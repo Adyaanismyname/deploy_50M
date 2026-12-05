@@ -62,3 +62,15 @@ Load test on this laptop (10 cores, 64 tokens per request, requests sent all at 
 | Batching, 4 workers | 16 served, 853 | 32 served, 1160 | 64 served, 1187 |
 
 Four workers give 2.9 times the throughput and serve all 64 simultaneous requests. With few requests (4 at once) nothing changes, because each lands on its own worker. The cost is memory, about 225 MB per worker, and a slower reply per user when the batch is full. Inside Docker Desktop on this Mac the same load ran about 3 times slower (371 tokens/s at 32 at once), which is the Linux VM and not the server, so the real numbers come from Phase 8 on a Linux host. `BATCHING=0` keeps the old path.
+
+# 8. Eval gate thresholds, pinned weights and the CI baseline
+
+Status: accepted
+
+The gate fails a PR when the served model (ONNX FP32 with KV cache) gets worse than the baseline: any of ARC-Easy, HellaSwag, SciQ or LAMBADA accuracy more than 3 points lower (250 items per task give about 3 points of noise), WikiText bits-per-byte more than 0.02 higher (about 1.3%), or p95 latency for 32 tokens more than 50% higher. Latency is only compared when the baseline came from the same kind of machine (`machine` field), because a laptop baseline says nothing about a CI runner.
+
+The Hugging Face revisions of the model and the tokenizer are pinned in `weights.env`, so a new model has to arrive through a PR that changes the pin and the baselines, and the gate runs on that PR.
+
+Findings from the first CI runs: quality on the x86 Linux runner was identical to the Mac to the last digit, so the quality baseline is portable. The runner (2 CPUs) takes 438 ms at p95 where the laptop takes 205 ms, so latency has its own baseline, `eval/baseline_ci.json`, taken from a CI run. The dynamic INT8 model from ADR 4 fails the gate on two counts (LAMBADA down 6.8 points, bits-per-byte up 0.062). Trivy found fixable HIGH vulnerabilities in the pinned Debian base image, so the Dockerfile runs an OS package upgrade; since the base image is pinned by digest, Dependabot proposes newer digests.
+
+Proof: PR #2 switched the gated model to dynamic INT8 and the gate blocked it (LAMBADA 17.6 to 11.8, bits-per-byte 1.531 to 1.592); the PR was closed without merging. PR #1, with the same gate and the correct model, passed and its p95 latency was 472 ms against the 438 ms baseline. One side finding for ADR 4: on the x86 runner the INT8 model took 121 ms at p95 where FP32 takes 438 ms (3.6 times faster), while on the Mac the gain was only 1.5 times. INT8 may be worth another look on x86 with better quantization, since the quality loss is the only thing that rules it out.

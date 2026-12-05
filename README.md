@@ -120,16 +120,19 @@ Latency is the time to generate 32 tokens from a prompt of about 100 tokens, one
 
 **Done when:** `docker compose up` serves requests, the tests cover the happy path plus validation, auth and overload, and `/metrics` is live. All met: `make weights && make serve`, then call it with `API_KEYS` (default `dev-key` locally).
 
-### Phase 4: Container and CI/CD (2 days)
-- `deploy/Dockerfile`: multi-stage, slim, non-root, `HEALTHCHECK`, multi-arch through `docker buildx`.
-- `.github/workflows/ci.yml` (on PR):
-  1. lint + type check + unit tests
-  2. **eval gate**: run the golden set and fail if quality falls more than X below `baseline.json` or p95 latency rises more than Y% above it
-  3. build image → Trivy scan (fail on HIGH/CRITICAL) → SBOM
-- `.github/workflows/release.yml` (on merge or tag): push to GHCR as `:<git-sha>` and `:<semver>`, then bump the image tag in `deploy/k8s/overlays/*`.
-- Free public demo: Hugging Face Spaces (Docker SDK).
+### Phase 4: Container and CI/CD (done)
+- `deploy/Dockerfile`: slim, non-root, `HEALTHCHECK`, base images pinned by digest, OS packages upgraded at build time (the Trivy scan found fixable HIGH findings in the unpatched base). Built for amd64 and arm64 by the release workflow.
+- `.github/workflows/ci.yml` (on every PR), three jobs:
+  1. `test`: lint, type check and unit tests.
+  2. `eval-gate`: downloads the pinned weights, exports the ONNX model, runs the golden set and compares it with the baseline using `eval/gate.py` (ADR 8). It fails if any benchmark drops more than 3 points, if WikiText bits-per-byte rises more than 0.02, or if p95 latency rises more than 50%.
+  3. `image`: builds the image, runs Trivy (fails on fixable HIGH or CRITICAL findings) and writes an SBOM with Syft.
+- `.github/workflows/release.yml` (on push to `main` and on `v*` tags): builds amd64 and arm64 and pushes to GHCR as `:<git-sha>` and `:<semver>`. The step that bumps the tag in `deploy/k8s/overlays/*` comes with Phase 6, when those files exist.
+- Weights are pinned in `weights.env` (Hugging Face commit hashes). A new model version needs a PR that changes the pin and the baselines, and that PR goes through the same gate.
+- `.github/dependabot.yml` updates Python packages, the Dockerfile base images and the GitHub Actions weekly.
+- Baselines: `eval/baseline_ci.json` was measured on the CI runner and is used for the gate. `eval/onnx_fp32.json` and `eval/baseline.json` come from a laptop and are kept for the Phase 2 table.
+- Hugging Face Space demo: postponed until we decide it is safe to expose.
 
-**Done when:** a PR that makes the model worse is blocked automatically. Prove it with a test PR.
+**Done when:** a PR that makes the model worse is blocked automatically. Shown by the test PR that switches serving to the INT8 model (PR link in ADR 8).
 
 ### Phase 5: Observability and SLOs (2 days)
 - Metrics: request rate, errors, latency histograms, queue depth, batch size, inference time, input length.
