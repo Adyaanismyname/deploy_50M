@@ -1,0 +1,9 @@
+services:
+  app:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    ports: ["8000:8000"]
+    environment:
+      API_KEYS: ${API_KEYS:-dev-key}
+    volumes: ["../weights:/models:ro"]

@@ -3,17 +3,27 @@ name = "deploy-50m"
 version = "0.1.0"
 requires-python = ">=3.12"
 dependencies = [
-    "torch",
-    "numpy",
-    "safetensors",
-    "tokenizers",
-    "huggingface_hub",
-    "onnx>=1.23.2",
+    "fastapi",
+    "uvicorn",
+    "prometheus-client",
     "onnxruntime>=1.32.0",
+    "tokenizers",
+    "numpy",
 ]
 
 [dependency-groups]
-dev = ["pytest", "ruff", "black", "mypy", "pre-commit"]
+dev = [
+    "torch",
+    "safetensors",
+    "huggingface_hub",
+    "onnx>=1.23.2",
+    "httpx",
+    "pytest",
+    "ruff",
+    "black",
+    "mypy",
+    "pre-commit",
+]
 
 [tool.pytest.ini_options]
 pythonpath = ["hybrid50m", "."]

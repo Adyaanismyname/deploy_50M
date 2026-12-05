@@ -109,16 +109,16 @@ Latency is the time to generate 32 tokens from a prompt of about 100 tokens, one
 
 **Done when:** the table is filled in, and the chosen variant loses ≤1% quality (or whatever threshold is recorded in an ADR).
 
-### Phase 3: Serving (2–3 days)
-- FastAPI app: `/v1/predict` (or streaming `/v1/generate` over SSE), `/health`, `/ready`, `/metrics`, `/version`.
-- The model is loaded once at startup, and `/ready` only returns 200 after a warm-up inference.
-- Concurrency v1: a sync endpoint (runs in the thread pool), ONNX `intra_op_num_threads` set explicitly, and a semaphore equal to the number of cores.
-- Concurrency v2: an asyncio **micro-batcher** (`max_batch=16`, `max_wait=5ms`), switched on by an environment variable and kept only if load tests show it helps.
-- Security: API key header, per-key rate limit, Pydantic validation, maximum input length and request body size, timeouts.
-- Logs: JSON lines with `request_id`, `model_version` and `latency_ms`. Raw input text is **never** logged without PII scrubbing.
-- Graceful shutdown: on SIGTERM, stop accepting new requests and finish the ones in progress.
+### Phase 3: Serving (done)
+- FastAPI app in `app/`: `POST /v1/generate` (streams tokens over SSE, or returns JSON with `"stream": false`), `/health`, `/ready`, `/metrics`, `/version`. Sampling options: `temperature`, `top_k`, `repetition_penalty`, `max_new_tokens`.
+- It serves the ONNX FP32 model with the KV cache (ADR 4). The model is loaded once at startup, and `/ready` only returns 200 after a warm-up generation. The server needs only `onnxruntime` and `numpy`, not PyTorch.
+- Concurrency: each request runs in the thread pool and uses `ORT_THREADS` threads (default 2). A semaphore of `MAX_CONCURRENT` (default cores / threads) limits parallel generations, and a request over the limit gets `503` with `Retry-After` straight away. Micro-batching is not built (ADR 5).
+- Security: `X-API-Key` header (keys from the `API_KEYS` environment variable, the server will not start without it), per-key rate limit, Pydantic validation, a 2000-character prompt limit plus a check against the 512-token context, a 16 KB body limit, and a generation timeout (`REQUEST_TIMEOUT_S`, default 30).
+- Logs: JSON lines with `request_id`, `model_version` and `latency_ms`. The prompt text is never logged, only its token count.
+- Graceful shutdown: on SIGTERM uvicorn stops accepting connections and lets running generations finish (up to 30 s).
+- `deploy/Dockerfile` and `deploy/docker-compose.yml` run it as a non-root user, with the weights mounted from `weights/`.
 
-**Done when:** `docker compose up` serves requests, the tests cover the happy path plus validation, auth and overload, and `/metrics` is live.
+**Done when:** `docker compose up` serves requests, the tests cover the happy path plus validation, auth and overload, and `/metrics` is live. All met: `make weights && make serve`, then call it with `API_KEYS` (default `dev-key` locally).
 
 ### Phase 4: Container and CI/CD (2 days)
 - `deploy/Dockerfile`: multi-stage, slim, non-root, `HEALTHCHECK`, multi-arch through `docker buildx`.
@@ -214,7 +214,7 @@ Free-tier limits change, so check them before relying on any of them.
 training/          distill.ipynb, config.yaml
 eval/              golden.jsonl, run_eval.py, baseline.json
 optimize/          export_onnx.py, quantize.py, benchmark.py
-app/               main.py, inference.py, batcher.py, security.py, logging.py
+app/               main.py, inference.py, security.py
 tests/             test_api.py, test_batcher.py, test_eval_gate.py
 deploy/
   Dockerfile

@@ -31,3 +31,9 @@ The Phase 2 rule is that the chosen variant loses 1% quality or less. Measured o
 | Weight-only INT8 (MatMulNBits, 8 bit) | 72 MB | 1.531 | 17.2 | 754 | 834 ms |
 
 Dynamic INT8 loses the same quality however it is set up, so the loss comes from quantizing activations, not from one sensitive layer. Weight-only INT8 keeps quality but its 8-bit kernel is 4× slower than FP32 on this CPU. We serve ONNX FP32. Static INT8 with calibration data is the untested next option, and it is only worth it if the 223 MB image size or the 218 ms latency becomes a problem. The weight-only and per-channel runs are not reproducible from the repo.
+
+# 5. No micro-batching in the serving app
+
+Status: accepted
+
+The README planned an asyncio micro-batcher (`max_batch=16`, `max_wait=5ms`). That fits a model that answers in one pass. This model generates token by token with a KV cache, so batching means padding prompts, a cache per sequence and requests joining and leaving a running batch. The model is small, so we scale with more pods instead (Phase 6). Each request runs alone with `ORT_THREADS` threads, and Phase 8 compares threads per request against pods. We revisit this only if those load tests show a CPU limit that more pods cannot fix.

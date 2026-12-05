@@ -1,7 +1,11 @@
-.PHONY: setup eval optimize serve test load lint
+.PHONY: setup weights eval optimize serve test load lint
 
 setup:
 	uv sync
+
+weights:
+	uv run hf download adyaanahmed/Distil_50M_SLM --local-dir weights
+	uv run hf download Qwen/Qwen2.5-0.5B tokenizer.json --local-dir weights
 
 eval:
 	PYTHONPATH=hybrid50m:. uv run python eval/run_eval.py
