@@ -21,7 +21,8 @@ optimize:
 
 gate:
 	PYTHONPATH=hybrid50m:. uv run python optimize/export_onnx.py weights/student_chat.safetensors weights/model_fp32.onnx
-	PYTHONPATH=hybrid50m:. uv run python eval/run_eval.py --onnx weights/model_fp32.onnx --out eval/ci.json
+	PYTHONPATH=hybrid50m:. uv run python optimize/quantize.py weights/model_fp32.onnx weights/model_int8.onnx
+	PYTHONPATH=hybrid50m:. uv run python eval/run_eval.py --onnx weights/model_int8.onnx --out eval/ci.json
 	uv run python eval/gate.py $(BASELINE) eval/ci.json
 
 serve:
