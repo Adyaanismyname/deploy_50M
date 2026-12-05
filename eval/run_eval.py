@@ -2,6 +2,7 @@ import argparse
 import contextlib
 import json
 import os
+import platform
 import time
 import types
 from collections.abc import Callable
@@ -119,6 +120,7 @@ with torch.no_grad():
     if not args.onnx:
         latency("nocache_32_tokens", lambda x: model.generate(x, 32, temperature=0))
 result["torch_threads"] = torch.get_num_threads()
+result["machine"] = f"{platform.system()} {platform.machine()} {os.cpu_count()} cpus"
 
 with open(args.out, "w") as f:
     json.dump(result, f, indent=1)
