@@ -1,0 +1,18 @@
+{
+ "variant": "model_int8.onnx",
+ "step": 3996,
+ "params": 51532544,
+ "size_mb": 56.6,
+ "wiki_bpb": 1.5928858957088003,
+ "arc_easy": 43.6,
+ "arc_easy_norm": 42.8,
+ "hellaswag": 24.8,
+ "hellaswag_norm": 27.2,
+ "sciq": 56.52173913043478,
+ "sciq_norm": 59.56521739130435,
+ "lambada_acc": 10.784313725490197,
+ "lambada_ppl": 1984.831101814733,
+ "kv_32_tokens_p50_ms": 135.3,
+ "kv_32_tokens_p95_ms": 145.0,
+ "torch_threads": 8
+}

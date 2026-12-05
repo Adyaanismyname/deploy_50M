@@ -2,13 +2,21 @@
 name = "deploy-50m"
 version = "0.1.0"
 requires-python = ">=3.12"
-dependencies = ["torch", "numpy", "safetensors", "tokenizers", "huggingface_hub"]
+dependencies = [
+    "torch",
+    "numpy",
+    "safetensors",
+    "tokenizers",
+    "huggingface_hub",
+    "onnx>=1.23.2",
+    "onnxruntime>=1.32.0",
+]
 
 [dependency-groups]
 dev = ["pytest", "ruff", "black", "mypy", "pre-commit"]
 
 [tool.pytest.ini_options]
-pythonpath = ["hybrid50m"]
+pythonpath = ["hybrid50m", "."]
 
 [tool.ruff]
 extend-exclude = ["hybrid50m"]
@@ -18,5 +26,6 @@ extend-exclude = "hybrid50m"
 
 [tool.mypy]
 exclude = ["hybrid50m"]
-mypy_path = "hybrid50m"
+mypy_path = "hybrid50m:."
+explicit_package_bases = true
 ignore_missing_imports = true

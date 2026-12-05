@@ -15,3 +15,19 @@ Status: accepted
 Status: accepted
 
 `eval/golden.json` was built once with the training repo's `prepare_bench` (seed 0, 250 items per task) and `wikitext_test()` (first 150k characters), and is never regenerated. Quality is zero-shot accuracy on four benchmarks plus WikiText bits-per-byte. Quality numbers are deterministic on CPU. Latency is not (about 25% spread between runs on one laptop), so the latency part of the gate needs a wide tolerance or a baseline measured on the CI runner.
+
+# 4. Serve ONNX FP32 with a KV cache, not INT8
+
+Status: accepted
+
+The Phase 2 rule is that the chosen variant loses 1% quality or less. Measured on the golden set (WikiText bits/byte, LAMBADA accuracy and perplexity):
+
+| Variant | Size | bits/byte | LAMBADA acc | LAMBADA ppl | 32 tokens p50 |
+|---|---|---|---|---|---|
+| ONNX FP32 | 223 MB | 1.531 | 17.6 | 755 | 218 ms |
+| Dynamic INT8, per tensor | 57 MB | 1.590 | 10.8 | 1985 | 135 ms |
+| Dynamic INT8, per channel | 57 MB | 1.59 | 10.8 | 1870 | 158 ms |
+| Dynamic INT8, per channel, `lm_head` in FP32 | 70 MB | 1.59 | 11.3 | 1865 | 167 ms |
+| Weight-only INT8 (MatMulNBits, 8 bit) | 72 MB | 1.531 | 17.2 | 754 | 834 ms |
+
+Dynamic INT8 loses the same quality however it is set up, so the loss comes from quantizing activations, not from one sensitive layer. Weight-only INT8 keeps quality but its 8-bit kernel is 4× slower than FP32 on this CPU. We serve ONNX FP32. Static INT8 with calibration data is the untested next option, and it is only worth it if the 223 MB image size or the 218 ms latency becomes a problem. The weight-only and per-channel runs are not reproducible from the repo.

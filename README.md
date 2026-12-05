@@ -93,15 +93,19 @@ Each phase ends with something working and measured. Phases 1–5 make a project
 
 **Done when:** anyone can run `make eval` and get the same numbers as `baseline.json` (within noise).
 
-### Phase 2: Optimization (1–2 days)
-- `optimize/export_onnx.py`, `optimize/quantize.py` (dynamic INT8; static INT8 if dynamic loses too much quality).
-- For text generation, also export with a KV cache.
+### Phase 2: Optimization (done)
+- `optimize/cached.py` runs the model with a KV cache (`CachedLM`). `optimize/export_onnx.py` exports it to ONNX with the cache as inputs and outputs, and `optimize/quantize.py` makes the dynamic INT8 version. `make optimize` runs everything and evaluates each file on the golden set.
 
-| Variant | Size | p50 latency | p95 latency | Quality | Δ vs FP32 |
-|---|---|---|---|---|---|
-| PyTorch FP32 | TBD | TBD | TBD | TBD | — |
-| ONNX FP32 | TBD | TBD | TBD | TBD | TBD |
-| ONNX INT8 | TBD | TBD | TBD | TBD | TBD |
+Latency is the time to generate 32 tokens from a prompt of about 100 tokens, one request at a time, on 8 CPU threads of a laptop. It varies by about 25% between runs, so read the ratios, not the exact milliseconds.
+
+| Variant | Size | p50 latency | p95 latency | WikiText bits/byte | LAMBADA acc | Δ vs FP32 |
+|---|---|---|---|---|---|---|
+| PyTorch FP32, no cache | 103 MB (fp16 file) | 1698 ms | 1830 ms | 1.531 | 17.6 | — |
+| PyTorch FP32, KV cache | 103 MB (fp16 file) | 585 ms | 638 ms | 1.531 | 17.6 | 0 |
+| **ONNX FP32, KV cache** | 223 MB | 218 ms | 221 ms | 1.531 | 17.6 | 0 |
+| ONNX INT8 (dynamic), KV cache | 57 MB | 135 ms | 145 ms | 1.590 | 10.8 | +3.9% bits/byte, −6.9 points LAMBADA |
+
+**Chosen for serving: ONNX FP32 with KV cache**, 7.8× faster than the uncached PyTorch loop with identical output. Dynamic INT8 is faster and 4× smaller but loses far more than 1% (see ADR 4).
 
 **Done when:** the table is filled in, and the chosen variant loses ≤1% quality (or whatever threshold is recorded in an ADR).
 
@@ -231,7 +235,7 @@ Makefile
 
 | Metric | Value |
 |---|---|
-| Model size (FP32 → INT8) | TBD |
+| Model size (ONNX FP32; INT8 not used) | 223 MB (INT8: 57 MB) |
 | Quality (FP32 → INT8) | TBD |
 | p95 latency, 1 user / 50 users | TBD |
 | Max requests per second, 1 pod / autoscaled | TBD |

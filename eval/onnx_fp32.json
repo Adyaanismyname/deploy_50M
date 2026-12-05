@@ -1,0 +1,18 @@
+{
+ "variant": "model_fp32.onnx",
+ "step": 3996,
+ "params": 51532544,
+ "size_mb": 223.4,
+ "wiki_bpb": 1.5305795115901373,
+ "arc_easy": 44.8,
+ "arc_easy_norm": 42.0,
+ "hellaswag": 23.6,
+ "hellaswag_norm": 26.4,
+ "sciq": 57.82608695652174,
+ "sciq_norm": 59.130434782608695,
+ "lambada_acc": 17.647058823529413,
+ "lambada_ppl": 754.6806809864298,
+ "kv_32_tokens_p50_ms": 217.6,
+ "kv_32_tokens_p95_ms": 221.1,
+ "torch_threads": 8
+}
