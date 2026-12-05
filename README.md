@@ -1,0 +1,260 @@
+# deploy-50M — production MLOps for a distilled 50M-parameter model
+
+Everything a company needs to take a model from training to production: training, evaluation, optimization, serving, CI/CD, observability, autoscaling, progressive delivery, monitoring and retraining. **It runs on free tools only: $0 a month.**
+
+> Status: planning. Each phase below lists what it produces and a measurable **"done when"** condition. Result tables say `TBD` until they are measured, and no numbers are filled in until then.
+
+---
+
+## 1. Goals and non-goals
+
+**Goals**
+- Serve a distilled ~50M-parameter model behind a secure, versioned API on CPU.
+- Block a bad model from reaching production automatically (an eval gate in CI).
+- Scale out with traffic, roll out new versions gradually, and roll back with one command.
+- Show the work with numbers: model size, latency, throughput and quality, before and after each change.
+
+**Non-goals**
+- GPU serving, or models that don't fit on one CPU (not affordable at $0; see §9).
+- Kubeflow, KServe, Seldon, Istio or feature stores. They are too heavy for one model, and the reasons are written down in `docs/adr/`.
+
+---
+
+## 2. Architecture
+
+```
+            ┌──────────── Training (Kaggle, free GPU) ────────────┐
+            │ distill / fine-tune → evaluate → push to HF Hub      │
+            └───────────────────────────┬──────────────────────────┘
+                                        │ model vX.Y (versioned, with model card)
+                                        ▼
+GitHub ──► GitHub Actions: lint → tests → EVAL GATE → ONNX+INT8 → build → scan → push GHCR
+                                        │ bumps image tag in deploy/
+                                        ▼
+                          ArgoCD (GitOps) syncs cluster
+                                        ▼
+       ┌──────────────── Kubernetes (kind locally → k3s on Oracle Free) ────────────────┐
+       │ Ingress (rate limit, TLS) → Argo Rollouts canary → Deployment (N pods)          │
+       │   pod: FastAPI + ONNX Runtime + micro-batcher   ◄── KEDA scales on queue/p95    │
+       │ Prometheus · Grafana · Loki · Alertmanager · OpenTelemetry                      │
+       └───────────────┬────────────────────────────────────────────────────────────────┘
+                       │ sampled, PII-scrubbed predictions
+                       ▼
+           Drift report (Evidently, weekly cron) ──► retrain trigger ──► Kaggle
+```
+
+---
+
+## 3. What a company needs, and where this repo covers it
+
+| Need | How this repo covers it | Phase |
+|---|---|---|
+| Reproducible training | Kaggle notebook + pinned dependencies + fixed seeds + logged config | 1 |
+| Model registry and versioning | Hugging Face Hub with semver tags and a model card | 1 |
+| Evaluation and quality bar | Golden test set + `baseline.json` + eval gate in CI | 1, 4 |
+| Inference optimization | ONNX export + INT8 quantization + benchmark table | 2 |
+| Serving API | FastAPI, `/v1/predict`, `/health`, `/ready`, `/metrics` | 3 |
+| Concurrency and throughput | Thread pool + semaphore, then micro-batching | 3 |
+| API security | API keys, rate limiting, input validation, request size limits | 3 |
+| Containerization | Multi-stage, multi-arch (amd64/arm64), non-root Docker image | 4 |
+| CI/CD | GitHub Actions: lint, tests, eval gate, build, push | 4 |
+| Supply-chain security | Trivy image scan, SBOM (Syft), Dependabot, pinned base images | 4 |
+| Metrics, logs, traces | Prometheus, Loki, OpenTelemetry, Grafana dashboards as code | 5 |
+| SLOs and alerting | SLO definitions + Alertmanager rules + runbooks | 5 |
+| Orchestration | Kubernetes: kustomize base + overlays | 6 |
+| Autoscaling | KEDA on queue depth / p95 latency; HPA as fallback | 6 |
+| Secrets management | Sealed Secrets (no plaintext secrets in git) | 6 |
+| GitOps | ArgoCD watches `deploy/`; rollback = `git revert` | 7 |
+| Progressive delivery | Argo Rollouts canary with automatic analysis on Prometheus | 7 |
+| Capacity planning | k6 load tests + scaling experiments in `docs/scaling.md` | 8 |
+| Model monitoring | Prediction logging, data and prediction drift reports | 9 |
+| Continuous training | Drift or schedule triggers a Kaggle retrain via its API | 9 |
+| Privacy | PII scrubbed before anything is logged; set retention period | 3, 9 |
+| Incident response | Runbooks, postmortem template, rollback procedure | 10 |
+| Decision records | ADRs in `docs/adr/` | all |
+
+---
+
+## 4. Phases
+
+Each phase ends with something working and measured. Phases 1–5 make a project you can already show people; phases 6–10 make it production-grade.
+
+### Phase 0: Foundations (about 0.5 day)
+- Repo structure (§6), `pyproject.toml` with pinned versions, `Makefile` (`make train/eval/serve/test/load`).
+- pre-commit: ruff, black, mypy, detect-secrets.
+- `docs/adr/0001-record-architecture-decisions.md`.
+
+**Done when:** `make test` passes on a fresh clone and CI runs on every PR.
+
+### Phase 1: Model, data and evaluation (1–2 days)
+- `training/distill.ipynb` on Kaggle (2× T4): teacher → 50M student. It saves a checkpoint every N steps and resumes after the session is cut off.
+- Golden test set: `eval/golden.jsonl` (500–1000 labeled examples), frozen and versioned.
+- `eval/run_eval.py` → writes `eval/baseline.json` (quality metric, size, latency).
+- Push to HF Hub as `v1.0.0` with a **model card**: intended use, training data, metrics, limitations, known biases.
+
+**Done when:** anyone can run `make eval` and get the same numbers as `baseline.json` (within noise).
+
+### Phase 2: Optimization (1–2 days)
+- `optimize/export_onnx.py`, `optimize/quantize.py` (dynamic INT8; static INT8 if dynamic loses too much quality).
+- For text generation, also export with a KV cache.
+
+| Variant | Size | p50 latency | p95 latency | Quality | Δ vs FP32 |
+|---|---|---|---|---|---|
+| PyTorch FP32 | TBD | TBD | TBD | TBD | — |
+| ONNX FP32 | TBD | TBD | TBD | TBD | TBD |
+| ONNX INT8 | TBD | TBD | TBD | TBD | TBD |
+
+**Done when:** the table is filled in, and the chosen variant loses ≤1% quality (or whatever threshold is recorded in an ADR).
+
+### Phase 3: Serving (2–3 days)
+- FastAPI app: `/v1/predict` (or streaming `/v1/generate` over SSE), `/health`, `/ready`, `/metrics`, `/version`.
+- The model is loaded once at startup, and `/ready` only returns 200 after a warm-up inference.
+- Concurrency v1: a sync endpoint (runs in the thread pool), ONNX `intra_op_num_threads` set explicitly, and a semaphore equal to the number of cores.
+- Concurrency v2: an asyncio **micro-batcher** (`max_batch=16`, `max_wait=5ms`), switched on by an environment variable and kept only if load tests show it helps.
+- Security: API key header, per-key rate limit, Pydantic validation, maximum input length and request body size, timeouts.
+- Logs: JSON lines with `request_id`, `model_version` and `latency_ms`. Raw input text is **never** logged without PII scrubbing.
+- Graceful shutdown: on SIGTERM, stop accepting new requests and finish the ones in progress.
+
+**Done when:** `docker compose up` serves requests, the tests cover the happy path plus validation, auth and overload, and `/metrics` is live.
+
+### Phase 4: Container and CI/CD (2 days)
+- `deploy/Dockerfile`: multi-stage, slim, non-root, `HEALTHCHECK`, multi-arch through `docker buildx`.
+- `.github/workflows/ci.yml` (on PR):
+  1. lint + type check + unit tests
+  2. **eval gate**: run the golden set and fail if quality falls more than X below `baseline.json` or p95 latency rises more than Y% above it
+  3. build image → Trivy scan (fail on HIGH/CRITICAL) → SBOM
+- `.github/workflows/release.yml` (on merge or tag): push to GHCR as `:<git-sha>` and `:<semver>`, then bump the image tag in `deploy/k8s/overlays/*`.
+- Free public demo: Hugging Face Spaces (Docker SDK).
+
+**Done when:** a PR that makes the model worse is blocked automatically. Prove it with a test PR.
+
+### Phase 5: Observability and SLOs (2 days)
+- Metrics: request rate, errors, latency histograms, queue depth, batch size, inference time, input length.
+- Tracing: OpenTelemetry spans for request → batch wait → inference → response.
+- Logs: Loki (local) or Grafana Cloud's free tier.
+- Grafana dashboards committed as JSON in `observability/dashboards/`.
+- **SLOs** (`docs/slo.md`), as starting targets to adjust after measuring:
+  - Availability: 99.5% of requests return a non-5xx response over 30 days.
+  - Latency: 95% of requests finish in under `TBD` ms.
+- Alertmanager: alerts on burn rate (how fast the error budget is being used), high p95 latency and pods restarting in a crash loop. Every alert links to a runbook.
+
+**Done when:** you can kill a pod or inject latency and see it on the dashboard, and the alert fires.
+
+### Phase 6: Kubernetes and autoscaling (3–4 days)
+- Local first: `kind` cluster. Then the real one: **k3s on Oracle Cloud Always Free** (ARM, 2–4 VMs).
+- `deploy/k8s/base/`: Deployment (resource requests and limits, readiness, liveness and startup probes), Service, Ingress (rate limit, TLS through cert-manager + Let's Encrypt), PodDisruptionBudget, NetworkPolicy.
+- **KEDA ScaledObject** on Prometheus: scale on queue depth or p95 latency, with HPA on CPU as a fallback.
+- Sealed Secrets for the API keys.
+- `kube-prometheus-stack` installed with Helm.
+
+**Done when:** during a ramp-up load test, replicas grow and shrink with traffic and p95 stays within the SLO.
+
+### Phase 7: GitOps and progressive delivery (2 days)
+- ArgoCD `Application` that watches `deploy/k8s/overlays/oracle`.
+- An Argo Rollouts canary sends 10% → 50% → 100% of traffic to the new version, with an `AnalysisTemplate` that checks error rate and p95 latency in Prometheus. It rolls back automatically if they're worse.
+- Model version exposed as a label and a metric, so dashboards can show old and new side by side.
+
+**Done when:** a deliberately broken release is rolled back automatically with no manual steps. Record it for the README.
+
+### Phase 8: Load testing and scaling experiments (2 days)
+`loadtest/*.js` (k6). Results go in `docs/scaling.md` with charts:
+1. Concurrency at 1 / 3 / 10 / 50 / 100 users: requests per second, p50/p95/p99, error rate.
+2. Threads vs micro-batching at the same hardware.
+3. Many small pods vs a few big ones at the same total CPU.
+4. Autoscaling under a ramp: replicas, requests per second and p95 over time.
+5. Cold start: time until a new pod is ready (model baked into the image vs downloaded).
+
+**Done when:** every experiment has a chart and a one-paragraph conclusion.
+
+### Phase 9: Model monitoring and continuous training (2–3 days)
+- Log a 10% sample of predictions (PII-scrubbed: input statistics, prediction, confidence, model version) to SQLite or an HF Dataset, kept for 30 days.
+- `.github/workflows/drift.yml` (weekly cron): Evidently report on input drift, prediction drift and confidence drift, published as an artifact.
+- If drift goes over the threshold, trigger a Kaggle retrain (`kaggle kernels push`). The new model goes through the same eval gate and canary path, so **retraining never skips the safety checks**.
+- Optional: a `/v1/feedback` endpoint to collect labels for the next retrain.
+
+**Done when:** sending deliberately shifted traffic produces a drift report and starts a retrain.
+
+### Phase 10: Operations (1 day)
+- `docs/runbooks/`: high latency, error spike, pod crash loop, bad model rollback, Oracle VM lost.
+- `docs/postmortem-template.md`, plus one real postmortem from a failure you trigger on purpose in a game-day exercise.
+- `docs/cost.md`: what this costs now ($0) and what it would cost at 10× and 100× the traffic.
+
+**Done when:** someone new can roll back a bad release using only the runbook.
+
+---
+
+## 5. Tech stack (all free)
+
+| Area | Tool |
+|---|---|
+| Training | Kaggle notebooks (2× T4, about 30 GPU hours a week), PyTorch, `transformers`, `accelerate` |
+| Registry | Hugging Face Hub |
+| Inference | ONNX Runtime, `optimum` |
+| API | FastAPI, Uvicorn, Pydantic |
+| CI/CD | GitHub Actions, GHCR, Trivy, Syft, Dependabot |
+| Orchestration | kind (local), k3s on Oracle Cloud Always Free, kustomize, Helm |
+| Scaling | KEDA, HPA |
+| Delivery | ArgoCD, Argo Rollouts |
+| Observability | Prometheus, Grafana, Loki, Alertmanager, OpenTelemetry |
+| Load testing | k6 |
+| Drift | Evidently |
+| Secrets | Sealed Secrets |
+| Public demo | Hugging Face Spaces (Docker) |
+
+Free-tier limits change, so check them before relying on any of them.
+
+---
+
+## 6. Repo layout
+
+```
+training/          distill.ipynb, config.yaml
+eval/              golden.jsonl, run_eval.py, baseline.json
+optimize/          export_onnx.py, quantize.py, benchmark.py
+app/               main.py, inference.py, batcher.py, security.py, logging.py
+tests/             test_api.py, test_batcher.py, test_eval_gate.py
+deploy/
+  Dockerfile
+  docker-compose.yml          app + prometheus + grafana + loki
+  k8s/base/                   deployment, service, ingress, pdb, netpol, keda, rollout
+  k8s/overlays/{local,oracle}/
+  argocd/app.yaml
+observability/     dashboards/*.json, alerts/*.yaml
+loadtest/          baseline.js, ramp.js, spike.js
+docs/              adr/, runbooks/, slo.md, scaling.md, cost.md, postmortem-template.md
+.github/workflows/ ci.yml, release.yml, drift.yml
+Makefile
+```
+
+---
+
+## 7. Results (filled in as the phases finish)
+
+| Metric | Value |
+|---|---|
+| Model size (FP32 → INT8) | TBD |
+| Quality (FP32 → INT8) | TBD |
+| p95 latency, 1 user / 50 users | TBD |
+| Max requests per second, 1 pod / autoscaled | TBD |
+| Cold start time | TBD |
+| Time to roll back a bad release | TBD |
+
+---
+
+## 8. Quickstart (once Phase 3 is done)
+
+```bash
+make setup          # install deps
+make eval           # reproduce baseline.json
+make serve          # docker compose up: API on :8000, Grafana on :3000
+make load           # k6 baseline test
+```
+
+---
+
+## 9. What changes at scale
+
+- **More traffic, same model size:** more replicas, keep micro-batching, add a cache for repeated inputs, spread across regions.
+- **Models of 1–13B:** move to GPU serving (vLLM or TGI) with continuous batching, and autoscale on concurrent requests or KV-cache usage instead of CPU.
+- **Models of 30B and up:** split the model across GPUs (tensor parallelism), possibly across several nodes.
+- Each of these gets an ADR when it becomes relevant. None of them are needed for 50M parameters.
