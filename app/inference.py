@@ -29,7 +29,7 @@ def sample(logits, recent, temperature, top_k, repetition_penalty, rng):
 
 
 class Engine:
-    def __init__(self, model_dir, threads):
+    def __init__(self, model_dir, threads, session=True):
         with open(os.path.join(model_dir, "vocab.json")) as f:
             vocab = json.load(f)
         with open(os.path.join(model_dir, "config.json")) as f:
@@ -42,19 +42,27 @@ class Engine:
         self.to_student[self.teacher_ids] = np.arange(self.unk)
         self.eos = int(self.to_student[vocab["eos_teacher_id"]])
         self.tok = Tokenizer.from_file(os.path.join(model_dir, "tokenizer.json"))
-        opts = ort.SessionOptions()
-        opts.intra_op_num_threads = threads
-        self.sess = ort.InferenceSession(
-            os.path.join(model_dir, "model_fp32.onnx"),
-            opts,
-            providers=["CPUExecutionProvider"],
-        )
+        self.model_path = os.path.join(model_dir, "model_fp32.onnx")
+        self.threads = threads
+        self.sess = self.make_session() if session else None
         self.cache_shape = (
             cfg["n_layers"],
             1,
             cfg["n_kv_heads"],
             0,
             cfg["d_model"] // cfg["n_heads"],
+        )
+
+    def make_session(self):
+        opts = ort.SessionOptions()
+        opts.intra_op_num_threads = self.threads
+        return ort.InferenceSession(
+            self.model_path, opts, providers=["CPUExecutionProvider"]
+        )
+
+    def detok(self, out):
+        return self.tok.decode(
+            self.teacher_ids[[t for t in out if t != self.unk]].tolist()
         )
 
     def encode(self, query):
@@ -73,7 +81,13 @@ class Engine:
         reason = "length"
         for _ in range(max_new):
             logits, pk, pv = self.sess.run(
-                None, {"ids": step, "past_k": pk, "past_v": pv}
+                None,
+                {
+                    "ids": step,
+                    "past_k": pk,
+                    "past_v": pv,
+                    "lens": np.array([pk.shape[3]]),
+                },
             )
             nxt = sample(
                 logits[0, -1],

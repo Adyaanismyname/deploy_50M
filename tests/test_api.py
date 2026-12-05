@@ -13,7 +13,7 @@ KEY = {"x-api-key": "k1"}
 
 
 class StubEngine:
-    def __init__(self, model_dir, threads):
+    def __init__(self, *args):
         pass
 
     def encode(self, query):
@@ -31,6 +31,7 @@ class StubEngine:
 @pytest.fixture
 def make_client(monkeypatch):
     monkeypatch.setattr(main, "Engine", StubEngine)
+    monkeypatch.setattr(main, "BatchedEngine", StubEngine)
     monkeypatch.setenv("API_KEYS", "k1,k2")
 
     def make(**env):
@@ -85,6 +86,7 @@ def test_not_ready_before_model_loads():
 
 def test_startup_needs_api_keys(monkeypatch):
     monkeypatch.setattr(main, "Engine", StubEngine)
+    monkeypatch.setattr(main, "BatchedEngine", StubEngine)
     monkeypatch.delenv("API_KEYS", raising=False)
     with pytest.raises(RuntimeError), TestClient(main.app):
         pass

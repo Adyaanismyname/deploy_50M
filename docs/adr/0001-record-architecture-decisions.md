@@ -34,7 +34,7 @@ Dynamic INT8 loses the same quality however it is set up, so the loss comes from
 
 # 5. No micro-batching in the serving app
 
-Status: accepted
+Status: superseded by ADR 7
 
 The README planned an asyncio micro-batcher (`max_batch=16`, `max_wait=5ms`). That fits a model that answers in one pass. This model generates token by token with a KV cache, so batching means padding prompts, a cache per sequence and requests joining and leaving a running batch. The model is small, so we scale with more pods instead (Phase 6). Each request runs alone with `ORT_THREADS` threads, and Phase 8 compares threads per request against pods. We revisit this only if those load tests show a CPU limit that more pods cannot fix.
 
@@ -43,3 +43,22 @@ The README planned an asyncio micro-batcher (`max_batch=16`, `max_wait=5ms`). Th
 Status: accepted
 
 Only `MAX_CONCURRENT` generations run at once, because each uses the CPU for the whole request. Failing every extra request immediately made bursts fail with 503 even when a slot would free up in a fraction of a second. A request now waits up to `QUEUE_WAIT_S` (2 s) for a slot, and at most `MAX_WAITING` (4 × slots) requests wait, because each waiter holds a thread-pool thread (about 40). The health, ready, version and metrics endpoints are `async` so waiters cannot starve them. Measured on one laptop (5 slots, 64 tokens per request): 8 simultaneous requests all succeed in 1.45 s at worst, 32 simultaneous requests give 15 successes and 17 rejections, and throughput stays near 380 tokens/s throughout. Waiting longer would raise latency for everyone without adding capacity, so the way to serve more is more pods.
+
+# 7. Continuous batching with one session per worker
+
+Status: accepted
+
+ADR 5 skipped batching as too much work for a small model. Measuring it showed otherwise: one decode step at batch 8 costs about 3.5 times a step at batch 1 but produces 8 tokens, because the 200 MB of weights are read once for all of them. A shared ONNX session across worker threads was much slower (407 tokens/s) than one session per worker (745), so each worker owns a session.
+
+The graph takes a `lens` input (real cache entries per sequence) so sequences of different lengths can share a left-padded cache. A worker admits one new request per step (its prefill runs alone), drops finished or cancelled sequences between steps and trims padding nobody needs. `tests/test_batcher.py` checks that batched output equals unbatched PyTorch token for token with sequences of different lengths joining and leaving, and fails if the padding mask or the positions are broken. On the real model, 12 different prompts sent at once gave the same text as sent one by one.
+
+Load test on this laptop (10 cores, 64 tokens per request, requests sent all at once):
+
+| Setup | 16 at once | 32 at once | 64 at once |
+|---|---|---|---|
+| No batching, 5 slots | 15 served, 407 tokens/s | 15 served, 408 | 15 served, 401 |
+| Batching, 2 workers | 16 served, 742 | 32 served, 815 | 35 served, 743 |
+| Batching, 3 workers | 16 served, 841 | 32 served, 1037 | 48 served, 1163 |
+| Batching, 4 workers | 16 served, 853 | 32 served, 1160 | 64 served, 1187 |
+
+Four workers give 2.9 times the throughput and serve all 64 simultaneous requests. With few requests (4 at once) nothing changes, because each lands on its own worker. The cost is memory, about 225 MB per worker, and a slower reply per user when the batch is full. Inside Docker Desktop on this Mac the same load ran about 3 times slower (371 tokens/s at 32 at once), which is the Linux VM and not the server, so the real numbers come from Phase 8 on a Linux host. `BATCHING=0` keeps the old path.

@@ -112,7 +112,7 @@ Latency is the time to generate 32 tokens from a prompt of about 100 tokens, one
 ### Phase 3: Serving (done)
 - FastAPI app in `app/`: `POST /v1/generate` (streams tokens over SSE, or returns JSON with `"stream": false`), `/health`, `/ready`, `/metrics`, `/version`. Sampling options: `temperature`, `top_k`, `repetition_penalty`, `max_new_tokens`.
 - It serves the ONNX FP32 model with the KV cache (ADR 4). The model is loaded once at startup, and `/ready` only returns 200 after a warm-up generation. The server needs only `onnxruntime` and `numpy`, not PyTorch.
-- Concurrency: each request runs in the thread pool and uses `ORT_THREADS` threads (default 2). `MAX_CONCURRENT` generations run at once (default cores / threads). A request over that waits up to `QUEUE_WAIT_S` (default 2 s) for a free slot, at most `MAX_WAITING` requests wait (default 4 × slots), and anything else gets `503` with `Retry-After`. `generate_waiting` and `generate_in_flight` in `/metrics` are the queue depth and load for autoscaling. Micro-batching is not built (ADR 5).
+- Concurrency: continuous batching (`app/batcher.py`, ADR 7). `WORKERS` workers (default cores / threads - 1), each with its own ONNX session of `ORT_THREADS` threads (default 2), decode up to `MAX_BATCH` (default 16) sequences together. A new request joins a running batch between two steps and a finished one leaves it. `BATCHING=0` switches back to one request per slot (`MAX_CONCURRENT` slots, default cores / threads). A request over capacity waits up to `QUEUE_WAIT_S` (default 2 s) for a free slot, at most `MAX_WAITING` requests wait, and anything else gets `503` with `Retry-After`. `generate_waiting` and `generate_in_flight` in `/metrics` are the queue depth and load for autoscaling. Each worker holds its own copy of the model in memory (about 225 MB).
 - Security: `X-API-Key` header (keys from the `API_KEYS` environment variable, the server will not start without it), per-key rate limit, Pydantic validation, a 2000-character prompt limit plus a check against the 512-token context, a 16 KB body limit, and a generation timeout (`REQUEST_TIMEOUT_S`, default 30).
 - Logs: JSON lines with `request_id`, `model_version` and `latency_ms`. The prompt text is never logged, only its token count.
 - Graceful shutdown: on SIGTERM uvicorn stops accepting connections and lets running generations finish (up to 30 s).
@@ -214,7 +214,7 @@ Free-tier limits change, so check them before relying on any of them.
 training/          distill.ipynb, config.yaml
 eval/              golden.jsonl, run_eval.py, baseline.json
 optimize/          export_onnx.py, quantize.py, benchmark.py
-app/               main.py, inference.py, security.py
+app/               main.py, inference.py, batcher.py, security.py
 tests/             test_api.py, test_batcher.py, test_eval_gate.py
 deploy/
   Dockerfile

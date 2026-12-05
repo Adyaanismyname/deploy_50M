@@ -39,7 +39,13 @@ if args.onnx:
     sess = ort.InferenceSession(args.onnx, providers=["CPUExecutionProvider"])
 
     def onnx_step(ids, pk, pv):
-        feed = {"ids": ids.numpy(), "past_k": pk.numpy(), "past_v": pv.numpy()}
+        lens = np.full(len(ids), pk.shape[3], dtype=np.int64)
+        feed = {
+            "ids": ids.numpy(),
+            "past_k": pk.numpy(),
+            "past_v": pv.numpy(),
+            "lens": lens,
+        }
         return tuple(torch.from_numpy(a) for a in sess.run(None, feed))
 
     kv_step = onnx_step

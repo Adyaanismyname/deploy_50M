@@ -6,6 +6,7 @@ import uuid
 from collections.abc import Iterator
 from contextlib import asynccontextmanager
 
+import anyio.to_thread
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.responses import JSONResponse, StreamingResponse
 from prometheus_client import (
@@ -17,6 +18,7 @@ from prometheus_client import (
 )
 from pydantic import BaseModel, Field
 
+from app.batcher import BatchedEngine
 from app.inference import MAX_CONTEXT, Engine
 from app.security import RateLimiter, authenticate
 
@@ -55,18 +57,29 @@ async def lifespan(app):
         raise RuntimeError("API_KEYS is not set")
     threads = int(os.environ.get("ORT_THREADS", "2"))
     s.limiter = RateLimiter(int(os.environ.get("RATE_LIMIT_PER_MIN", "60")))
-    slots = int(
-        os.environ.get("MAX_CONCURRENT") or max(1, (os.cpu_count() or 1) // threads)
+    batching = os.environ.get("BATCHING", "1") == "1"
+    workers = int(
+        os.environ.get("WORKERS") or max(1, (os.cpu_count() or 1) // threads - 1)
     )
+    max_batch = int(os.environ.get("MAX_BATCH", "16"))
+    default_slots = (
+        workers * max_batch if batching else max(1, (os.cpu_count() or 1) // threads)
+    )
+    slots = int(os.environ.get("MAX_CONCURRENT") or default_slots)
     s.sem = threading.BoundedSemaphore(slots)
-    # waiters hold a thread-pool thread (about 40), so their number is capped
-    s.waiting = threading.BoundedSemaphore(
-        int(os.environ.get("MAX_WAITING") or 4 * slots)
-    )
+    # waiters and running streams each hold a thread-pool thread, so their number is capped
+    waiting = int(os.environ.get("MAX_WAITING") or (slots if batching else 4 * slots))
+    s.waiting = threading.BoundedSemaphore(waiting)
+    anyio.to_thread.current_default_thread_limiter().total_tokens = slots + waiting + 10
     s.queue_wait = float(os.environ.get("QUEUE_WAIT_S", "2"))
     s.timeout = float(os.environ.get("REQUEST_TIMEOUT_S", "30"))
     s.version = os.environ.get("MODEL_VERSION", "dev")
-    s.engine = Engine(os.environ.get("MODEL_DIR", "weights"), threads)
+    model_dir = os.environ.get("MODEL_DIR", "weights")
+    s.engine = (
+        BatchedEngine(model_dir, threads, workers, max_batch)
+        if batching
+        else Engine(model_dir, threads)
+    )
     for _ in s.engine.generate(
         s.engine.encode("hi"), 4, 0, 0, 1.0, time.monotonic() + 60
     ):
