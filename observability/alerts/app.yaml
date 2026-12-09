@@ -1,0 +1,42 @@
+groups:
+  - name: distil-50m
+    rules:
+      # Error budget is 0.5% (99.5% availability). Burn rate 14.4 spends 2% of a 30-day budget in an hour.
+      - alert: ErrorBudgetFastBurn
+        expr: |
+          sum(rate(http_requests_total{path="/v1/generate",status=~"5.."}[1h])) / sum(rate(http_requests_total{path="/v1/generate"}[1h])) > 14.4 * 0.005
+          and
+          sum(rate(http_requests_total{path="/v1/generate",status=~"5.."}[5m])) / sum(rate(http_requests_total{path="/v1/generate"}[5m])) > 14.4 * 0.005
+        labels: {severity: page}
+        annotations:
+          summary: Errors are using the 30-day error budget 14 times too fast
+          runbook_url: https://github.com/Adyaanismyname/deploy_50M/blob/main/docs/runbooks/error-budget-burn.md
+      - alert: ErrorBudgetSlowBurn
+        expr: |
+          sum(rate(http_requests_total{path="/v1/generate",status=~"5.."}[6h])) / sum(rate(http_requests_total{path="/v1/generate"}[6h])) > 6 * 0.005
+          and
+          sum(rate(http_requests_total{path="/v1/generate",status=~"5.."}[30m])) / sum(rate(http_requests_total{path="/v1/generate"}[30m])) > 6 * 0.005
+        labels: {severity: ticket}
+        annotations:
+          summary: Errors are using the 30-day error budget 6 times too fast
+          runbook_url: https://github.com/Adyaanismyname/deploy_50M/blob/main/docs/runbooks/error-budget-burn.md
+      - alert: HighFirstTokenLatency
+        expr: histogram_quantile(0.95, sum by (le) (rate(generate_first_token_seconds_bucket[5m]))) > 2
+        for: 5m
+        labels: {severity: page}
+        annotations:
+          summary: p95 time to first token is above the SLO
+          runbook_url: https://github.com/Adyaanismyname/deploy_50M/blob/main/docs/runbooks/high-latency.md
+      - alert: ServiceDown
+        expr: up{job="app"} == 0
+        for: 1m
+        labels: {severity: page}
+        annotations:
+          summary: The app cannot be scraped
+          runbook_url: https://github.com/Adyaanismyname/deploy_50M/blob/main/docs/runbooks/service-down.md
+      - alert: CrashLoop
+        expr: changes(process_start_time_seconds{job="app"}[15m]) >= 3
+        labels: {severity: page}
+        annotations:
+          summary: The app restarted 3 or more times in 15 minutes
+          runbook_url: https://github.com/Adyaanismyname/deploy_50M/blob/main/docs/runbooks/crash-loop.md

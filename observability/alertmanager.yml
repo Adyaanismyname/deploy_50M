@@ -1,0 +1,6 @@
+# alerts are only shown in the UI; add a receiver (Slack, email) here when there is somewhere to send them
+route:
+  receiver: none
+  group_by: [alertname]
+receivers:
+  - name: none
