@@ -1,11 +1,18 @@
-apiVersion: apps/v1
-kind: Deployment
+apiVersion: argoproj.io/v1alpha1
+kind: Rollout
 metadata:
   name: distil
 spec:
   replicas: 1
   selector:
     matchLabels: {app: distil}
+  strategy:
+    canary:
+      steps:
+        - setWeight: 25
+        - analysis: {templates: [{templateName: canary-health}], args: [{name: hash, valueFrom: {podTemplateHashValue: Latest}}]}
+        - setWeight: 50
+        - analysis: {templates: [{templateName: canary-health}], args: [{name: hash, valueFrom: {podTemplateHashValue: Latest}}]}
   template:
     metadata:
       labels: {app: distil}
@@ -19,6 +26,7 @@ spec:
           env:
             - name: API_KEYS
               valueFrom: {secretKeyRef: {name: distil-keys, key: API_KEYS}}
+            - {name: MODEL_VERSION, value: v1}
             - {name: WORKERS, value: "2"}
             - {name: RATE_LIMIT_PER_MIN, value: "600"}
           resources:

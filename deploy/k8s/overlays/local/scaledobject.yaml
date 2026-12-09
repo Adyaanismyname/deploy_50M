@@ -3,7 +3,7 @@ kind: ScaledObject
 metadata:
   name: distil
 spec:
-  scaleTargetRef: {name: distil}
+  scaleTargetRef: {apiVersion: argoproj.io/v1alpha1, kind: Rollout, name: distil}
   minReplicaCount: 1
   maxReplicaCount: 4
   advanced:

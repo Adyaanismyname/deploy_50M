@@ -9,6 +9,7 @@ export const options = {
     { duration: "1m", target: 2 },
     { duration: "4m", target: 2 },
   ],
+  noConnectionReuse: true,
   thresholds: { http_req_failed: ["rate<0.005"] },
 };
 
