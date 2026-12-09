@@ -142,14 +142,14 @@ Latency is the time to generate 32 tokens from a prompt of about 100 tokens, one
 
 **Done when:** you can kill a pod or inject latency and see it on the dashboard, and the alert fires. Tested on the compose stack, see ADR 9.
 
-### Phase 6: Kubernetes and autoscaling (3–4 days)
-- Local first: `kind` cluster. Then the real one: **k3s on Oracle Cloud Always Free** (ARM, 2–4 VMs).
-- `deploy/k8s/base/`: Deployment (resource requests and limits, readiness, liveness and startup probes), Service, Ingress (rate limit, TLS through cert-manager + Let's Encrypt), PodDisruptionBudget, NetworkPolicy.
-- **KEDA ScaledObject** on Prometheus: scale on queue depth or p95 latency, with HPA on CPU as a fallback.
-- Sealed Secrets for the API keys.
-- `kube-prometheus-stack` installed with Helm.
+### Phase 6: Kubernetes and autoscaling (done locally)
+- Local cluster: `kind` with `deploy/k8s/kind.yaml` (replace `WEIGHTS_DIR` with the absolute path of `./weights`; it is mounted into the node as `/models`). The Oracle k3s step needs an Oracle account and is not done.
+- `deploy/k8s/base/`: Deployment (2 workers per pod, requests 2 CPU and 700Mi, limit 1Gi, startup, readiness and liveness probes, 45 s grace period), Service, PodDisruptionBudget, NetworkPolicy.
+- `deploy/k8s/overlays/local/`: adds the KEDA ScaledObject (scale on `sum(generate_in_flight + generate_waiting)`, target 6 per pod, 1 to 4 replicas, 120 s scale-down stabilization) and the ServiceMonitor.
+- Setup: `kind create cluster`, `kind load docker-image deploy-app:latest --name distil`, `kubectl create secret generic distil-keys --from-literal=API_KEYS=<key>`, Helm install of `kube-prometheus-stack` (release `kps`, namespace `monitoring`) and `keda`, then `kubectl apply -k deploy/k8s/overlays/local`. The API key secret is created by hand and never committed.
+- Load test: `loadtest/ramp.js` (k6, run inside the cluster so the Service balances across pods). Skipped: Ingress/TLS, Sealed Secrets, the CPU HPA fallback, the image-tag bump in `release.yml` (see ADR 10).
 
-**Done when:** during a ramp-up load test, replicas grow and shrink with traffic and p95 stays within the SLO.
+**Done when:** during a ramp-up load test, replicas grow and shrink with traffic and p95 stays within the SLO. Seen on kind: 1 to 4 replicas in about 4 minutes, back to 1 about 10 minutes after the load dropped, first-token p95 0.41 s, 1774 requests and no errors. Whole-request p95 was 10 s for 64 tokens on a laptop under Docker, which the SLO does not cover.
 
 ### Phase 7: GitOps and progressive delivery (2 days)
 - ArgoCD `Application` that watches `deploy/k8s/overlays/oracle`.

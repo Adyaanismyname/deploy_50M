@@ -1,0 +1,10 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: distil
+spec:
+  podSelector:
+    matchLabels: {app: distil}
+  policyTypes: [Ingress]
+  ingress:
+    - ports: [{port: 8000}]
