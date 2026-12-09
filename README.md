@@ -151,12 +151,13 @@ Latency is the time to generate 32 tokens from a prompt of about 100 tokens, one
 
 **Done when:** during a ramp-up load test, replicas grow and shrink with traffic and p95 stays within the SLO. Seen on kind: 1 to 4 replicas in about 4 minutes, back to 1 about 10 minutes after the load dropped, first-token p95 0.41 s, 1774 requests and no errors. Whole-request p95 was 10 s for 64 tokens on a laptop under Docker, which the SLO does not cover.
 
-### Phase 7: GitOps and progressive delivery (2 days)
-- ArgoCD `Application` that watches `deploy/k8s/overlays/oracle`.
-- An Argo Rollouts canary sends 10% → 50% → 100% of traffic to the new version, with an `AnalysisTemplate` that checks error rate and p95 latency in Prometheus. It rolls back automatically if they're worse.
-- Model version exposed as a label and a metric, so dashboards can show old and new side by side.
+### Phase 7: GitOps and progressive delivery (canary done, ArgoCD pending)
+- `deploy/k8s/base/rollout.yaml`: the Deployment is now an Argo Rollouts `Rollout`. A new version gets 25% of the pods, is analysed, then 50%, is analysed again, then 100%. The split is by pod count because there is no ingress or mesh, so with 1 to 4 pods the percentages are coarse.
+- `deploy/k8s/base/analysis.yaml`: the `canary-health` AnalysisTemplate asks Prometheus about the canary pods only (5xx rate under 5%, first-token p95 under 2 s). It waits 60 s for data and fails when there is no data, so a canary that gets no traffic is rolled back, not promoted. KEDA now scales the Rollout.
+- A release is a change to the manifest (for example `MODEL_VERSION`); the version is visible in the pod logs and `/version`.
+- Not done: ArgoCD, the tag bump in `release.yml`, the version as a metric label.
 
-**Done when:** a deliberately broken release is rolled back automatically with no manual steps. Record it for the README.
+**Done when:** a deliberately broken release is rolled back automatically. Seen on kind: a v2 with a 200 m CPU limit got a first-token p95 of 5 s on the canary, the analysis failed, the Rollout aborted and the stable pods kept serving, with no manual step. A good v1 passed both analysis steps under the same load.
 
 ### Phase 8: Load testing and scaling experiments (2 days)
 `loadtest/*.js` (k6). Results go in `docs/scaling.md` with charts:

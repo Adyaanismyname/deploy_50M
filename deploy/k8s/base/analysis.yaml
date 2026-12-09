@@ -1,0 +1,30 @@
+apiVersion: argoproj.io/v1alpha1
+kind: AnalysisTemplate
+metadata:
+  name: canary-health
+spec:
+  args: [{name: hash}]
+  metrics:
+    - name: error-rate
+      initialDelay: 60s
+      interval: 20s
+      count: 4
+      failureLimit: 0
+      successCondition: result[0] < 0.05
+      provider:
+        prometheus:
+          address: http://kps-kube-prometheus-stack-prometheus.monitoring:9090
+          query: |
+            (sum(rate(http_requests_total{pod=~"distil-{{args.hash}}-.*",path="/v1/generate",status=~"5.."}[1m]))
+            / sum(rate(http_requests_total{pod=~"distil-{{args.hash}}-.*",path="/v1/generate"}[1m]))) or vector(0)
+    - name: first-token-p95
+      initialDelay: 60s
+      interval: 20s
+      count: 4
+      failureLimit: 0
+      successCondition: "!isNaN(result[0]) && result[0] < 2"
+      provider:
+        prometheus:
+          address: http://kps-kube-prometheus-stack-prometheus.monitoring:9090
+          query: |
+            histogram_quantile(0.95, sum by (le) (rate(generate_first_token_seconds_bucket{pod=~"distil-{{args.hash}}-.*"}[1m])))
