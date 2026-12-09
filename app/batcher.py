@@ -3,8 +3,21 @@ import threading
 import time
 
 import numpy as np
+from prometheus_client import Histogram
 
 from app.inference import Engine, sample
+
+INFERENCE_SECONDS = Histogram(
+    "inference_seconds",
+    "One model call",
+    ["kind"],
+    buckets=(0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1),
+)
+BATCH_SIZE = Histogram(
+    "decode_batch_size",
+    "Sequences decoded together in one step",
+    buckets=(1, 2, 4, 8, 12, 16, 24, 32),
+)
 
 
 class Seq:
@@ -62,9 +75,10 @@ class BatchWorker(threading.Thread):
                 self.active = []
                 self.pk, self.pv = self.pk[:, :0], self.pv[:, :0]
 
-    def _run(self, ids, pk, pv, lens):
+    def _run(self, kind, ids, pk, pv, lens):
         feed = {"ids": ids, "past_k": pk, "past_v": pv, "lens": lens}
-        return self.sess.run(None, feed)
+        with INFERENCE_SECONDS.labels(kind).time():
+            return self.sess.run(None, feed)
 
     def _admit(self, s):
         if s.cancelled:
@@ -73,7 +87,9 @@ class BatchWorker(threading.Thread):
         shape = self.eng.cache_shape
         empty = np.zeros((shape[0], 1, shape[2], 0, shape[4]), np.float32)
         try:
-            logits, ck, cv = self._run(ids, empty, empty, np.zeros(1, np.int64))
+            logits, ck, cv = self._run(
+                "prefill", ids, empty, empty, np.zeros(1, np.int64)
+            )
         # only this request fails, the running batch is untouched
         except Exception as e:  # noqa: BLE001
             s.out.put(e)
@@ -99,7 +115,8 @@ class BatchWorker(threading.Thread):
     def _step(self):
         ids = np.array([[s.tokens[-1]] for s in self.active], np.int64)
         lens = np.array([s.cache_len for s in self.active], np.int64)
-        logits, self.pk, self.pv = self._run(ids, self.pk, self.pv, lens)
+        BATCH_SIZE.observe(len(self.active))
+        logits, self.pk, self.pv = self._run("decode", ids, self.pk, self.pv, lens)
         for b, s in enumerate(self.active):
             s.cache_len += 1
             self._emit(s, logits[b, -1])

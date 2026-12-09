@@ -74,3 +74,15 @@ The Hugging Face revisions of the model and the tokenizer are pinned in `weights
 Findings from the first CI runs: quality on the x86 Linux runner was identical to the Mac to the last digit, so the quality baseline is portable. The runner (2 CPUs) takes 438 ms at p95 where the laptop takes 205 ms, so latency has its own baseline, `eval/baseline_ci.json`, taken from a CI run. The dynamic INT8 model from ADR 4 fails the gate on two counts (LAMBADA down 6.8 points, bits-per-byte up 0.062). Trivy found fixable HIGH vulnerabilities in the pinned Debian base image, so the Dockerfile runs an OS package upgrade; since the base image is pinned by digest, Dependabot proposes newer digests.
 
 Proof: PR #2 switched the gated model to dynamic INT8 and the gate blocked it (LAMBADA 17.6 to 11.8, bits-per-byte 1.531 to 1.592); the PR was closed without merging. PR #1, with the same gate and the correct model, passed and its p95 latency was 472 ms against the 438 ms baseline. One side finding for ADR 4: on the x86 runner the INT8 model took 121 ms at p95 where FP32 takes 438 ms (3.6 times faster), while on the Mac the gain was only 1.5 times. INT8 may be worth another look on x86 with better quantization, since the quality loss is the only thing that rules it out.
+
+# 9. Observability stack, SLOs and no tracing
+
+Status: accepted
+
+Prometheus, Alertmanager, Loki (with Alloy as the shipper) and Grafana run in the compose file next to the app. Alloy mounts the Docker socket read-only, so it is for local development only, and it keeps only containers of this compose project (an unfiltered first version also read the logs of unrelated containers on the laptop). On the cluster, Phase 6 uses the Helm stack instead.
+
+OpenTelemetry tracing from the README is not built. It needs a collector and a trace store to show the stages of one request, and the new `queue_wait_seconds` and `inference_seconds` histograms plus the `generate` log line already give that breakdown. Add it if a request-level view is ever needed.
+
+The SLO latency target (first token under 2 s for 95% of requests) comes from a load test in Docker Desktop, up to 32 requests at once: p50 0.34 s, p95 0.91 s. Phase 8 measures it again on the real cluster.
+
+Fault tests on the compose stack, each seen in Prometheus and Alertmanager: throttling the app to 0.3 CPUs under 24 parallel clients pushed first-token p95 to 5 s (the top histogram bucket) and HighFirstTokenLatency fired after its 5 minutes; shrinking capacity to one slot (22497 requests refused, 30 served) fired ErrorBudgetFastBurn and ErrorBudgetSlowBurn within a minute; three restarts in a row fired CrashLoop; stopping the app fired ServiceDown after 1 minute. All 14 dashboard queries return data.

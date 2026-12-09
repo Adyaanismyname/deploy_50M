@@ -134,17 +134,13 @@ Latency is the time to generate 32 tokens from a prompt of about 100 tokens, one
 
 **Done when:** a PR that makes the model worse is blocked automatically. Shown by the test PR that switches serving to the INT8 model (PR link in ADR 8).
 
-### Phase 5: Observability and SLOs (2 days)
-- Metrics: request rate, errors, latency histograms, queue depth, batch size, inference time, input length.
-- Tracing: OpenTelemetry spans for request → batch wait → inference → response.
-- Logs: Loki (local) or Grafana Cloud's free tier.
-- Grafana dashboards committed as JSON in `observability/dashboards/`.
-- **SLOs** (`docs/slo.md`), as starting targets to adjust after measuring:
-  - Availability: 99.5% of requests return a non-5xx response over 30 days.
-  - Latency: 95% of requests finish in under `TBD` ms.
-- Alertmanager: alerts on burn rate (how fast the error budget is being used), high p95 latency and pods restarting in a crash loop. Every alert links to a runbook.
+### Phase 5: Observability and SLOs (done)
+- `make serve` now starts the app with Prometheus (:9090), Alertmanager (:9093), Loki, Alloy (ships only this compose project's container logs to Loki) and Grafana (:3000, dashboard `distil-50m serving` provisioned from `observability/dashboards/serving.json`).
+- Metrics: request rate and errors by status, time to first token, generation time, running and waiting requests, wait for a free slot, decode batch size, model call time (prefill and decode), tokens, prompt length. Tracing is not built (ADR 9).
+- SLOs in `docs/slo.md`: 99.5% of `/v1/generate` requests return non-5xx over 30 days, and 95% of requests get their first token within 2 s.
+- Alerts in `observability/alerts/app.yaml`: fast and slow error budget burn, high first-token latency, service down, crash loop. Each links to a runbook in `docs/runbooks/`. Alertmanager only shows them; add a receiver in `observability/alertmanager.yml` to send them anywhere.
 
-**Done when:** you can kill a pod or inject latency and see it on the dashboard, and the alert fires.
+**Done when:** you can kill a pod or inject latency and see it on the dashboard, and the alert fires. Tested on the compose stack, see ADR 9.
 
 ### Phase 6: Kubernetes and autoscaling (3–4 days)
 - Local first: `kind` cluster. Then the real one: **k3s on Oracle Cloud Always Free** (ARM, 2–4 VMs).

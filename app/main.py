@@ -27,6 +27,11 @@ MAX_BODY_BYTES = 16 * 1024
 REQUESTS = Counter("http_requests_total", "HTTP requests", ["path", "status"])
 IN_FLIGHT = Gauge("generate_in_flight", "Generations running now")
 WAITING = Gauge("generate_waiting", "Requests waiting for a free slot")
+QUEUE_WAIT_SECONDS = Histogram(
+    "queue_wait_seconds",
+    "Time spent waiting for a free slot",
+    buckets=(0.01, 0.05, 0.1, 0.25, 0.5, 1, 2),
+)
 GEN_SECONDS = Histogram(
     "generate_seconds",
     "Time to finish a generation",
@@ -195,7 +200,8 @@ def generate(req: GenerateRequest, request: Request, _key: str = Depends(authent
         raise busy
     WAITING.inc()
     try:
-        got_slot = s.sem.acquire(timeout=s.queue_wait)
+        with QUEUE_WAIT_SECONDS.time():
+            got_slot = s.sem.acquire(timeout=s.queue_wait)
     finally:
         WAITING.dec()
         s.waiting.release()
