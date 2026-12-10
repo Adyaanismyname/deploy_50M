@@ -26,12 +26,12 @@ spec:
           env:
             - name: API_KEYS
               valueFrom: {secretKeyRef: {name: distil-keys, key: API_KEYS}}
-            - {name: MODEL_VERSION, value: v2}
+            - {name: MODEL_VERSION, value: v1}
             - {name: WORKERS, value: "2"}
             - {name: RATE_LIMIT_PER_MIN, value: "600"}
           resources:
-            requests: {cpu: 200m, memory: 700Mi}
-            limits: {cpu: 200m, memory: 1Gi}
+            requests: {cpu: "2", memory: 700Mi}
+            limits: {memory: 1Gi}
           startupProbe:
             httpGet: {path: /health, port: http}
             periodSeconds: 2
