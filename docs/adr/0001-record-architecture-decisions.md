@@ -98,3 +98,11 @@ KEDA scales on `sum(generate_in_flight + generate_waiting)` from Prometheus inst
 Result of the ramp test (24 clients, 12 minutes): first-token p95 0.41 s with 100% under 2 s, no failed requests. The metrics came from the in-cluster Prometheus.
 
 Not done: Sealed Secrets (the API key is a plain Secret created by hand and kept out of git), Ingress and TLS (nothing to expose on kind), the CPU HPA fallback (KEDA's own fallback setting was not configured either), and the tag bump in `release.yml`.
+
+# 11. Canary by pod count, analysed on Prometheus
+
+Status: accepted
+
+Argo Rollouts replaces the Deployment. With no ingress or service mesh, traffic is split by the number of pods behind the Service, so the 25% and 50% steps are rounded to whole pods; exact 10/50/100 needs a traffic router and comes with the Oracle cluster. The Service balances per connection, so a client that keeps its connection open stays on the old pods: the first test promoted a slow release because k6 reused connections and the canary got no traffic. The load test now opens a new connection per request, and the analysis fails when the canary has no data (an empty result used to pass). The analysis also waits 60 s before its first check, since a canary with under a minute of scrapes aborted a good release.
+
+Test: with 6 clients, release v1 passed both analysis steps. Release v2 (CPU limit 200 m) had a canary first-token p95 of 5 s, failed the first analysis and was rolled back without anyone touching it. The error-rate check stayed at 0 for the slow release, so only the latency check caught it.
