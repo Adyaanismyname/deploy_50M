@@ -86,3 +86,15 @@ OpenTelemetry tracing from the README is not built. It needs a collector and a t
 The SLO latency target (first token under 2 s for 95% of requests) comes from a load test in Docker Desktop, up to 32 requests at once: p50 0.34 s, p95 0.91 s. Phase 8 measures it again on the real cluster.
 
 Fault tests on the compose stack, each seen in Prometheus and Alertmanager: throttling the app to 0.3 CPUs under 24 parallel clients pushed first-token p95 to 5 s (the top histogram bucket) and HighFirstTokenLatency fired after its 5 minutes; shrinking capacity to one slot (22497 requests refused, 30 served) fired ErrorBudgetFastBurn and ErrorBudgetSlowBurn within a minute; three restarts in a row fired CrashLoop; stopping the app fired ServiceDown after 1 minute. All 14 dashboard queries return data.
+
+# 10. Kubernetes on kind, scaling on in-flight requests
+
+Status: accepted
+
+Phase 6 runs on a local `kind` cluster. The ONNX weights are generated, not published, so pods read them from a hostPath that kind mounts from `./weights`; a real cluster needs the weights baked into the image or pulled from a bucket, which is decided when the Oracle cluster exists.
+
+KEDA scales on `sum(generate_in_flight + generate_waiting)` from Prometheus instead of CPU: a pod can be saturated (every slot busy, requests waiting) before CPU says so, and the waiting count is what turns into 503s. Each pod asks for 2 CPUs and has 2 workers, so four replicas fit on the 10 CPUs of the Docker VM. Scale-up took about 4 minutes from 1 to 4 pods (Prometheus scrape every 5 s, KEDA polling, pod start); scale-down waits 120 s after the load drops and then removes one pod every 15 s. A burst shorter than the scale-up time is absorbed only by the bounded queue and 503s.
+
+Result of the ramp test (24 clients, 12 minutes): first-token p95 0.41 s with 100% under 2 s, no failed requests. The metrics came from the in-cluster Prometheus.
+
+Not done: Sealed Secrets (the API key is a plain Secret created by hand and kept out of git), Ingress and TLS (nothing to expose on kind), the CPU HPA fallback (KEDA's own fallback setting was not configured either), and the tag bump in `release.yml`.

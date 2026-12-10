@@ -1,0 +1,9 @@
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+name: distil
+nodes:
+  - role: control-plane
+    extraMounts:
+      - hostPath: WEIGHTS_DIR
+        containerPath: /models
+        readOnly: true

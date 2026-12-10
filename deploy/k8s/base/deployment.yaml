@@ -1,0 +1,42 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: distil
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: distil}
+  template:
+    metadata:
+      labels: {app: distil}
+    spec:
+      terminationGracePeriodSeconds: 45
+      containers:
+        - name: app
+          image: deploy-app:latest
+          imagePullPolicy: IfNotPresent
+          ports: [{name: http, containerPort: 8000}]
+          env:
+            - name: API_KEYS
+              valueFrom: {secretKeyRef: {name: distil-keys, key: API_KEYS}}
+            - {name: WORKERS, value: "2"}
+            - {name: RATE_LIMIT_PER_MIN, value: "600"}
+          resources:
+            requests: {cpu: "2", memory: 700Mi}
+            limits: {memory: 1Gi}
+          startupProbe:
+            httpGet: {path: /health, port: http}
+            periodSeconds: 2
+            failureThreshold: 60
+          readinessProbe:
+            httpGet: {path: /ready, port: http}
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: {path: /health, port: http}
+            periodSeconds: 10
+            failureThreshold: 3
+          volumeMounts:
+            - {name: models, mountPath: /models, readOnly: true}
+      volumes:
+        - name: models
+          hostPath: {path: /models}

@@ -31,7 +31,7 @@ test:
 	uv run pytest
 
 load:
-	k6 run loadtest/baseline.js
+	k6 run loadtest/ramp.js
 
 lint:
 	uv run ruff check . && uv run black --check . && uv run mypy .

@@ -1,0 +1,8 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: distil
+  labels: {app: distil}
+spec:
+  selector: {app: distil}
+  ports: [{name: http, port: 8000, targetPort: http}]
