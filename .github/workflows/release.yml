@@ -4,7 +4,7 @@ on:
     branches: [main]
     tags: ["v*"]
 permissions:
-  contents: read
+  contents: write
   packages: write
 jobs:
   image:
@@ -32,3 +32,12 @@ jobs:
           platforms: linux/amd64,linux/arm64
           push: true
           tags: ${{ steps.meta.outputs.tags }}
+      - if: github.ref == 'refs/heads/main'
+        run: |
+          git fetch origin main
+          git checkout -B main origin/main
+          sed -i "s|newTag: .*|newTag: sha-${GITHUB_SHA}|" deploy/k8s/overlays/local/kustomization.yaml
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -am "Deploy sha-${GITHUB_SHA::7}" || exit 0
+          git push origin main

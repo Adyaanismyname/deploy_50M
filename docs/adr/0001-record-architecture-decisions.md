@@ -106,3 +106,13 @@ Status: accepted
 Argo Rollouts replaces the Deployment. With no ingress or service mesh, traffic is split by the number of pods behind the Service, so the 25% and 50% steps are rounded to whole pods; exact 10/50/100 needs a traffic router and comes with the Oracle cluster. The Service balances per connection, so a client that keeps its connection open stays on the old pods: the first test promoted a slow release because k6 reused connections and the canary got no traffic. The load test now opens a new connection per request, and the analysis fails when the canary has no data (an empty result used to pass). The analysis also waits 60 s before its first check, since a canary with under a minute of scrapes aborted a good release.
 
 Test: with 6 clients, release v1 passed both analysis steps. Release v2 (CPU limit 200 m) had a canary first-token p95 of 5 s, failed the first analysis and was rolled back without anyone touching it. The error-rate check stayed at 0 for the slow release, so only the latency check caught it.
+
+# 12. ArgoCD polls the public repo; the release workflow commits the image tag
+
+Status: accepted
+
+ArgoCD runs in the cluster and polls the repo, so it needs no credentials (the repo is public) and no inbound webhook; a webhook would only shorten the up to 3 minute delay and needs a public endpoint. The Application ignores `spec.replicas` of the Rollout, since KEDA owns it. The `distil-keys` Secret is not in Git, so ArgoCD does not manage it.
+
+`release.yml` now has contents write permission and, on pushes to `main`, commits the new `sha-<commit>` tag to the overlay. Pushes made with the workflow token do not trigger workflows, so this does not loop. The tag points to an image built from the commit before the bump, which is the one that was just pushed.
+
+Test on kind: syncing the image change promoted through the canary; a broken release committed to the branch was rolled back by the analysis, and `git revert` restored the good one. The cluster used the image loaded into kind, because the GHCR package was private when tested.

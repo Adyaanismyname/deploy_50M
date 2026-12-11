@@ -151,13 +151,14 @@ Latency is the time to generate 32 tokens from a prompt of about 100 tokens, one
 
 **Done when:** during a ramp-up load test, replicas grow and shrink with traffic and p95 stays within the SLO. Seen on kind: 1 to 4 replicas in about 4 minutes, back to 1 about 10 minutes after the load dropped, first-token p95 0.41 s, 1774 requests and no errors. Whole-request p95 was 10 s for 64 tokens on a laptop under Docker, which the SLO does not cover.
 
-### Phase 7: GitOps and progressive delivery (canary done, ArgoCD pending)
-- `deploy/k8s/base/rollout.yaml`: the Deployment is now an Argo Rollouts `Rollout`. A new version gets 25% of the pods, is analysed, then 50%, is analysed again, then 100%. The split is by pod count because there is no ingress or mesh, so with 1 to 4 pods the percentages are coarse.
-- `deploy/k8s/base/analysis.yaml`: the `canary-health` AnalysisTemplate asks Prometheus about the canary pods only (5xx rate under 5%, first-token p95 under 2 s). It waits 60 s for data and fails when there is no data, so a canary that gets no traffic is rolled back, not promoted. KEDA now scales the Rollout.
-- A release is a change to the manifest (for example `MODEL_VERSION`); the version is visible in the pod logs and `/version`.
-- Not done: ArgoCD, the tag bump in `release.yml`, the version as a metric label.
+### Phase 7: GitOps and progressive delivery (done on kind)
+- `deploy/k8s/argocd/application.yaml`: an ArgoCD `Application` that watches `deploy/k8s/overlays/local` on `main` (polls Git every ~3 minutes, auto-sync, prune, self-heal; KEDA's replica count is ignored). Install ArgoCD with Helm (`argo/argo-cd`, namespace `argocd`) and `kubectl apply -f` the Application.
+- `deploy/k8s/base/rollout.yaml`: an Argo Rollouts `Rollout` with a canary of 25%, then 50%, then 100%, split by pod count (no ingress or mesh, so with 1 to 4 pods the steps are coarse).
+- `deploy/k8s/base/analysis.yaml`: the `canary-health` AnalysisTemplate checks the canary pods in Prometheus (5xx rate under 5%, first-token p95 under 2 s). It waits 60 s for data and fails when there is none.
+- The image is `ghcr.io/adyaanismyname/deploy_50m`; its tag lives in `deploy/k8s/overlays/local/kustomization.yaml`. After the release workflow pushes an image from `main`, it commits the new `sha-<commit>` tag there, and ArgoCD rolls it out. The GHCR package must be public for the cluster to pull it.
+- Not done: the model version as a metric label (the version is in `/version` and the pod logs).
 
-**Done when:** a deliberately broken release is rolled back automatically. Seen on kind: a v2 with a 200 m CPU limit got a first-token p95 of 5 s on the canary, the analysis failed, the Rollout aborted and the stable pods kept serving, with no manual step. A good v1 passed both analysis steps under the same load.
+**Done when:** a deliberately broken release is rolled back automatically. Seen on kind with ArgoCD: a commit with a 200 m CPU limit synced, its canary had a first-token p95 of 5 s, the analysis failed and the Rollout aborted while the stable pod kept serving, with no `kubectl` run. Reverting the commit in Git put the cluster back to the good version.
 
 ### Phase 8: Load testing and scaling experiments (2 days)
 `loadtest/*.js` (k6). Results go in `docs/scaling.md` with charts:
