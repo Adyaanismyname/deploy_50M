@@ -3,4 +3,4 @@ kind: Kustomization
 resources: [../../base, scaledobject.yaml, servicemonitor.yaml]
 images:
   - name: ghcr.io/adyaanismyname/deploy_50m
-    newTag: sha-9a48f966dbe6332b6b40e4a989064418b8639e94
+    newTag: sha-cf05e784072bca59fd2e2620d5c7f531dd143062
