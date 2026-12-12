@@ -72,7 +72,7 @@ Time from `docker run` to the first `200` from `/ready`, which includes loading 
 
 ![](scaling/exp5_cold_start.png)
 
-| Variant | Image size | Median | Range |
+| Variant | Image size (compressed) | Median | Range |
 |---|---|---|---|
 | Weights mounted from the host (current setup) | 122 MB | 2.88 s | 2.64 to 3.75 s |
 | Weights baked into the image | 257 MB | 2.40 s | 2.40 to 2.65 s |
@@ -80,3 +80,22 @@ Time from `docker run` to the first `200` from `/ready`, which includes loading 
 Baking the weights in starts about 0.5 s faster and more evenly, because the model no longer comes through Docker Desktop's file sharing, but it doubles the image. On a real cluster a new node has to pull those extra 135 MB before the pod can start, which costs more than the 0.5 s saved, unless the image is already cached on the node. That pull is not measured here, since the image was local. "Downloaded at start" from the plan was not measured either: the ONNX model is not published on the Hugging Face Hub, only the safetensors.
 
 Either way the model is ready within 4 s of the container starting, so the start-up time of a new pod is set by Kubernetes, not by the model (experiment 4).
+
+Image sizes here are the compressed sizes; `docker images` shows 501 MB on disk for the current image.
+
+## Native cross-check (one 10-core Mac, no Docker)
+
+The experiments above run under Docker Desktop, which is about 3 times slower than native. To see how far off that is, the same server was started with `uvicorn` on the host (batching on, default 4 workers, streaming replies, 64 tokens, 40 s per level, `loadtest/sweep.py 1,3,10,50,100 40s`; the kind cluster idle in the background):
+
+| Users | Requests/s | Tokens/s | p95 | Failed |
+|---|---|---|---|---|
+| 1 | 2.09 | 134 | 0.51 s | 0% |
+| 3 | 4.67 | 299 | 0.66 s | 0% |
+| 10 | 8.08 | 517 | 1.50 s | 0% |
+| 50 | 14.03 | 898 | 3.80 s | 0% |
+| 100 | 22.91 | 925 | 6.02 s | 37% |
+
+- Throughput stops near 900 tokens/s on 10 cores, about 90 per core. The Docker pod of experiment 1 reaches about 100 on 2 CPUs, about 50 per CPU, so Docker Desktop costs roughly half here, not the 3 times quoted in ADR 7. The two setups also differ (4 workers against 2, streaming against `"stream": false`, k6 competing for the same CPUs), so treat the ratio as rough.
+- Without batching the same machine gave 128, 300 and 367 tokens/s at 1, 3 and 10 users, against 134, 299 and 517 with it (41% more at 10 users), which agrees with experiment 2.
+- `docs/cost.md` sizes machines from this table, since it is the closest to a real host.
+

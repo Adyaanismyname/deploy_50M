@@ -170,18 +170,13 @@ Latency is the time to generate 32 tokens from a prompt of about 100 tokens, one
 
 **Done when:** every experiment has a chart and a one-paragraph conclusion. Done, except that the numbers still need a native Linux host.
 
-### Phase 9: Model monitoring and continuous training (2–3 days)
-- Log a 10% sample of predictions (PII-scrubbed: input statistics, prediction, confidence, model version) to SQLite or an HF Dataset, kept for 30 days.
-- `.github/workflows/drift.yml` (weekly cron): Evidently report on input drift, prediction drift and confidence drift, published as an artifact.
-- If drift goes over the threshold, trigger a Kaggle retrain (`kaggle kernels push`). The new model goes through the same eval gate and canary path, so **retraining never skips the safety checks**.
-- Optional: a `/v1/feedback` endpoint to collect labels for the next retrain.
+### Phase 9: Model monitoring and continuous training (skipped)
+Not built. Without real traffic a drift report would only describe test traffic, and there is no retraining to trigger. The branch `phase-9-monitoring` (PR #14) has an unmerged attempt.
 
-**Done when:** sending deliberately shifted traffic produces a drift report and starts a retrain.
-
-### Phase 10: Operations (1 day)
-- `docs/runbooks/`: high latency, error spike, pod crash loop, bad model rollback, Oracle VM lost.
-- `docs/postmortem-template.md`, plus one real postmortem from a failure you trigger on purpose in a game-day exercise.
-- `docs/cost.md`: what this costs now ($0) and what it would cost at 10× and 100× the traffic.
+### Phase 10: Operations (done, without the Oracle runbook)
+- `docs/runbooks/`: high latency, error budget burn (the error spike), crash loop, service down, bad release or model rollback, node lost (untested on a multi-node cluster).
+- `docs/postmortem-template.md` and one real postmortem from a game day on the kind cluster: `docs/postmortems/2026-12-12-pod-kill-gameday.md`.
+- `docs/cost.md`: $0 now, and what 1x, 10x and 100x traffic would cost from the measured capacity, with the assumptions listed.
 
 **Done when:** someone new can roll back a bad release using only the runbook.
 
@@ -241,7 +236,7 @@ Makefile
 | p95 latency for 64 tokens on one pod, 1 user / 50 users | 1.6 s / 23.1 s (laptop) |
 | Max throughput, 1 pod / autoscaled to 4 pods | 1.5 / 3.3 replies of 64 tokens per second (laptop) |
 | Cold start time | about 3 s per container, 8–17 s for a new pod on kind |
-| Time to roll back a bad release | TBD |
+| Time to roll back a bad release | about 90 s for a failing canary (the Rollout aborts by itself); a manual `git revert` was not timed |
 
 ---
 
