@@ -160,15 +160,10 @@ Latency is the time to generate 32 tokens from a prompt of about 100 tokens, one
 
 **Done when:** a deliberately broken release is rolled back automatically. Seen on kind with ArgoCD: a commit with a 200 m CPU limit synced, its canary had a first-token p95 of 5 s, the analysis failed and the Rollout aborted while the stable pod kept serving, with no `kubectl` run. Reverting the commit in Git put the cluster back to the good version.
 
-### Phase 8: Load testing and scaling experiments (2 days)
-`loadtest/*.js` (k6). Results go in `docs/scaling.md` with charts:
-1. Concurrency at 1 / 3 / 10 / 50 / 100 users: requests per second, p50/p95/p99, error rate.
-2. Threads vs micro-batching at the same hardware.
-3. Many small pods vs a few big ones at the same total CPU.
-4. Autoscaling under a ramp: replicas, requests per second and p95 over time.
-5. Cold start: time until a new pod is ready (model baked into the image vs downloaded).
+### Phase 8: Load testing and scaling experiments (trimmed, done)
+Results in `docs/scaling.md` (tables, not charts): concurrency from 1 to 100 users, threads against batching, the autoscaling ramp (from Phase 6) and cold start, all on one native laptop. Many small pods against few big ones is not done; it needs more than one machine. Scripts: `loadtest/steady.js`, `loadtest/sweep.py`, `loadtest/ramp.js`.
 
-**Done when:** every experiment has a chart and a one-paragraph conclusion.
+**Done when:** every experiment has a result and a conclusion. Numbers are single-machine and say so.
 
 ### Phase 9: Model monitoring and continuous training (2–3 days)
 - Log a 10% sample of predictions (PII-scrubbed: input statistics, prediction, confidence, model version) to SQLite or an HF Dataset, kept for 30 days.
@@ -178,10 +173,10 @@ Latency is the time to generate 32 tokens from a prompt of about 100 tokens, one
 
 **Done when:** sending deliberately shifted traffic produces a drift report and starts a retrain.
 
-### Phase 10: Operations (1 day)
-- `docs/runbooks/`: high latency, error spike, pod crash loop, bad model rollback, Oracle VM lost.
-- `docs/postmortem-template.md`, plus one real postmortem from a failure you trigger on purpose in a game-day exercise.
-- `docs/cost.md`: what this costs now ($0) and what it would cost at 10× and 100× the traffic.
+### Phase 10: Operations (done, without the Oracle runbook)
+- `docs/runbooks/`: high latency, error budget burn (the error spike), crash loop, service down, bad release or model rollback, node lost (untested on a multi-node cluster).
+- `docs/postmortem-template.md` and one real postmortem from a game day on the kind cluster: `docs/postmortems/2026-12-12-pod-kill-gameday.md`.
+- `docs/cost.md`: $0 now, and what 1x, 10x and 100x traffic would cost from the measured capacity, with the assumptions listed.
 
 **Done when:** someone new can roll back a bad release using only the runbook.
 
