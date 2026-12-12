@@ -1,7 +1,8 @@
 include weights.env
+WINDOW ?= 7d
 BASELINE := $(or $(wildcard eval/baseline_ci.json),eval/onnx_fp32.json)
 
-.PHONY: setup weights eval optimize gate serve test load lint
+.PHONY: setup weights eval optimize gate serve test load lint drift-baseline drift
 
 setup:
 	uv sync
@@ -35,3 +36,9 @@ load:
 
 lint:
 	uv run ruff check . && uv run black --check . && uv run mypy .
+
+drift-baseline:
+	uv run python observability/drift.py baseline $(WINDOW)
+
+drift:
+	uv run python observability/drift.py check $(WINDOW)

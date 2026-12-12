@@ -43,6 +43,12 @@ FIRST_TOKEN_SECONDS = Histogram(
     buckets=(0.05, 0.1, 0.25, 0.5, 1, 2, 5),
 )
 NEW_TOKENS = Counter("generated_tokens_total", "Tokens generated")
+REPLY_TOKENS = Histogram(
+    "reply_tokens", "Reply length in tokens", buckets=(8, 16, 32, 64, 128, 256)
+)
+FINISHES = Counter(
+    "generate_finished_total", "Finished generations by reason", ["reason"]
+)
 PROMPT_TOKENS = Histogram(
     "prompt_tokens", "Prompt length in tokens", buckets=(16, 32, 64, 128, 256, 512)
 )
@@ -163,6 +169,8 @@ def run(s, rid, ids, max_new, req) -> Iterator[tuple[str, int, str | None]]:
         total = time.monotonic() - t0
         GEN_SECONDS.observe(total)
         NEW_TOKENS.inc(n)
+        REPLY_TOKENS.observe(n)
+        FINISHES.labels(reason).inc()
         # the prompt text is never logged, only its size
         log(
             "generate",

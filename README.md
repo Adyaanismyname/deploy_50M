@@ -67,8 +67,8 @@ GitHub ──► GitHub Actions: lint → tests → EVAL GATE → ONNX+INT8 → 
 | GitOps | ArgoCD watches `deploy/`; rollback = `git revert` | 7 |
 | Progressive delivery | Argo Rollouts canary with automatic analysis on Prometheus | 7 |
 | Capacity planning | k6 load tests + scaling experiments in `docs/scaling.md` | 8 |
-| Model monitoring | Prediction logging, data and prediction drift reports | 9 |
-| Continuous training | Drift or schedule triggers a Kaggle retrain via its API | 9 |
+| Model monitoring | Prompt length, reply length and stop reason as metrics, PSI drift check against a baseline | 9 |
+| Continuous training | Not built: no new training data to retrain on (ADR 13) | 9 |
 | Privacy | PII scrubbed before anything is logged; set retention period | 3, 9 |
 | Incident response | Runbooks, postmortem template, rollback procedure | 10 |
 | Decision records | ADRs in `docs/adr/` | all |
@@ -170,13 +170,13 @@ Latency is the time to generate 32 tokens from a prompt of about 100 tokens, one
 
 **Done when:** every experiment has a chart and a one-paragraph conclusion. Done, except that the numbers still need a native Linux host.
 
-### Phase 9: Model monitoring and continuous training (2–3 days)
-- Log a 10% sample of predictions (PII-scrubbed: input statistics, prediction, confidence, model version) to SQLite or an HF Dataset, kept for 30 days.
-- `.github/workflows/drift.yml` (weekly cron): Evidently report on input drift, prediction drift and confidence drift, published as an artifact.
-- If drift goes over the threshold, trigger a Kaggle retrain (`kaggle kernels push`). The new model goes through the same eval gate and canary path, so **retraining never skips the safety checks**.
-- Optional: a `/v1/feedback` endpoint to collect labels for the next retrain.
+### Phase 9: Model monitoring (done, slimmed down)
+- The server records three things about each request, never the text: prompt length (`prompt_tokens`), reply length (`reply_tokens`) and why the generation stopped (`generate_finished_total` by `stop`, `length`, `timeout`, `error`). Two new Grafana panels show reply length and the share of each stop reason.
+- `observability/drift.py` compares the last window of traffic with a saved baseline, using the population stability index (PSI) on those Prometheus histograms; 0.25 or more counts as drift and the check exits 1. `make drift-baseline WINDOW=…` saves the baseline (`observability/drift_baseline.json`), `make drift` checks the last 7 days by default. It needs only the Python standard library and the Prometheus that already runs.
+- `loadtest/traffic.js` sends normal traffic (short everyday questions) or shifted traffic (code, long text to summarize, French, Urdu, a server log).
+- Not built: prediction logging to a store, Evidently, the automatic Kaggle retrain and `/v1/feedback` (ADR 13).
 
-**Done when:** sending deliberately shifted traffic produces a drift report and starts a retrain.
+**Done when:** sending deliberately shifted traffic produces a drift report. Shown on the compose stack, 10 minutes per window and 2 users: a second window of normal traffic scored PSI 0.011 (prompt length), 0.024 (reply length) and 0.000 (stop reason), so no false alarm. A window of shifted traffic scored 17.2 on prompt length (every prompt moved from under 32 tokens to 64–512) and the check failed. Reply length (0.050) and stop reason (0.000) did not move: with a 128-token cap the model writes about as much whatever it is given, so watching the output alone would have missed this shift.
 
 ### Phase 10: Operations (1 day)
 - `docs/runbooks/`: high latency, error spike, pod crash loop, bad model rollback, Oracle VM lost.
@@ -201,7 +201,7 @@ Latency is the time to generate 32 tokens from a prompt of about 100 tokens, one
 | Delivery | ArgoCD, Argo Rollouts |
 | Observability | Prometheus, Grafana, Loki, Alertmanager, OpenTelemetry |
 | Load testing | k6 |
-| Drift | Evidently |
+| Drift | PSI on Prometheus histograms (`observability/drift.py`) |
 | Secrets | Sealed Secrets |
 | Public demo | Hugging Face Spaces (Docker) |
 

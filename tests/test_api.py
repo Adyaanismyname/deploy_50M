@@ -77,7 +77,10 @@ def test_probes_and_metrics(make_client):
         assert c.get("/ready").status_code == 200
         assert c.get("/version").json()["version"] == "v9"
         c.post("/v1/generate", json={"prompt": "hi"}, headers=KEY)
-        assert "generate_seconds_count" in c.get("/metrics").text
+        m = c.get("/metrics").text
+        assert "generate_seconds_count" in m
+        assert 'reply_tokens_bucket{le="8.0"}' in m
+        assert 'generate_finished_total{reason="stop"}' in m
 
 
 def test_not_ready_before_model_loads():
