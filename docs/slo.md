@@ -32,3 +32,5 @@ All alerts are in `observability/alerts/app.yaml` and link to a runbook in `docs
 | CrashLoop | 3 or more restarts in 15 min | page |
 
 The fast burn alert would spend 2% of the 30-day budget in one hour. Two windows have to agree, so a short spike alone does not page and a long-finished incident does not keep paging.
+
+Phase 8 on the kind cluster (`docs/scaling.md`, experiment 4): with 24 users and KEDA scaling to 4 pods, first-token p95 peaked at 0.9 s and no request failed, so the 2 s target holds with room to spare.

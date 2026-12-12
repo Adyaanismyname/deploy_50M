@@ -67,8 +67,8 @@ GitHub ──► GitHub Actions: lint → tests → EVAL GATE → ONNX+INT8 → 
 | GitOps | ArgoCD watches `deploy/`; rollback = `git revert` | 7 |
 | Progressive delivery | Argo Rollouts canary with automatic analysis on Prometheus | 7 |
 | Capacity planning | k6 load tests + scaling experiments in `docs/scaling.md` | 8 |
-| Model monitoring | Prediction logging, data and prediction drift reports | 9 |
-| Continuous training | Drift or schedule triggers a Kaggle retrain via its API | 9 |
+| Model monitoring | Prompt length, reply length and stop reason as metrics, PSI drift check against a baseline | 9 |
+| Continuous training | Not built: no new training data to retrain on (ADR 13) | 9 |
 | Privacy | PII scrubbed before anything is logged; set retention period | 3, 9 |
 | Incident response | Runbooks, postmortem template, rollback procedure | 10 |
 | Decision records | ADRs in `docs/adr/` | all |
@@ -160,23 +160,23 @@ Latency is the time to generate 32 tokens from a prompt of about 100 tokens, one
 
 **Done when:** a deliberately broken release is rolled back automatically. Seen on kind with ArgoCD: a commit with a 200 m CPU limit synced, its canary had a first-token p95 of 5 s, the analysis failed and the Rollout aborted while the stable pod kept serving, with no `kubectl` run. Reverting the commit in Git put the cluster back to the good version.
 
-### Phase 8: Load testing and scaling experiments (2 days)
-`loadtest/*.js` (k6). Results go in `docs/scaling.md` with charts:
-1. Concurrency at 1 / 3 / 10 / 50 / 100 users: requests per second, p50/p95/p99, error rate.
-2. Threads vs micro-batching at the same hardware.
-3. Many small pods vs a few big ones at the same total CPU.
-4. Autoscaling under a ramp: replicas, requests per second and p95 over time.
-5. Cold start: time until a new pod is ready (model baked into the image vs downloaded).
+### Phase 8: Load testing and scaling experiments (done on a laptop)
+`loadtest/scaling.sh exp1` to `exp5` runs each experiment and writes the k6 and Prometheus results to `loadtest/results/`; `loadtest/charts.py` draws the charts. Results, charts and conclusions are in `docs/scaling.md`. Everything ran on one Mac under Docker Desktop, about 3 times slower than a native Linux host, so the ratios matter more than the absolute numbers.
+1. Concurrency at 1 / 3 / 10 / 50 / 100 users on one pod: it tops out at about 100 tokens/s (1.5 replies of 64 tokens per second) and refuses the excess with 503s.
+2. Continuous batching against one request per slot on the same 2 CPUs: 2.4 times the throughput at 32 users and no refusals, against 97% refused.
+3. 4 pods × 2 CPUs, 2 × 4 and 1 × 8: within 10% of each other, so we keep small pods.
+4. Autoscaling under a ramp: 1 to 4 pods, no failed requests, first-token p95 at most 0.9 s, back to 1 pod about 2 minutes after the load dropped.
+5. Cold start: about 3 s from container start to ready, 8 to 17 s for a new pod on kind. Baking the weights into the image saves 0.5 s but doubles the image.
 
-**Done when:** every experiment has a chart and a one-paragraph conclusion.
+**Done when:** every experiment has a chart and a one-paragraph conclusion. Done, except that the numbers still need a native Linux host.
 
-### Phase 9: Model monitoring and continuous training (2–3 days)
-- Log a 10% sample of predictions (PII-scrubbed: input statistics, prediction, confidence, model version) to SQLite or an HF Dataset, kept for 30 days.
-- `.github/workflows/drift.yml` (weekly cron): Evidently report on input drift, prediction drift and confidence drift, published as an artifact.
-- If drift goes over the threshold, trigger a Kaggle retrain (`kaggle kernels push`). The new model goes through the same eval gate and canary path, so **retraining never skips the safety checks**.
-- Optional: a `/v1/feedback` endpoint to collect labels for the next retrain.
+### Phase 9: Model monitoring (done, slimmed down)
+- The server records three things about each request, never the text: prompt length (`prompt_tokens`), reply length (`reply_tokens`) and why the generation stopped (`generate_finished_total` by `stop`, `length`, `timeout`, `error`). Two new Grafana panels show reply length and the share of each stop reason.
+- `observability/drift.py` compares the last window of traffic with a saved baseline, using the population stability index (PSI) on those Prometheus histograms; 0.25 or more counts as drift and the check exits 1. `make drift-baseline WINDOW=…` saves the baseline (`observability/drift_baseline.json`), `make drift` checks the last 7 days by default. It needs only the Python standard library and the Prometheus that already runs.
+- `loadtest/traffic.js` sends normal traffic (short everyday questions) or shifted traffic (code, long text to summarize, French, Urdu, a server log).
+- Not built: prediction logging to a store, Evidently, the automatic Kaggle retrain and `/v1/feedback` (ADR 13).
 
-**Done when:** sending deliberately shifted traffic produces a drift report and starts a retrain.
+**Done when:** sending deliberately shifted traffic produces a drift report. Shown on the compose stack, 10 minutes per window and 2 users: a second window of normal traffic scored PSI 0.011 (prompt length), 0.024 (reply length) and 0.000 (stop reason), so no false alarm. A window of shifted traffic scored 17.2 on prompt length (every prompt moved from under 32 tokens to 64–512) and the check failed. Reply length (0.050) and stop reason (0.000) did not move: with a 128-token cap the model writes about as much whatever it is given, so watching the output alone would have missed this shift.
 
 ### Phase 10: Operations (1 day)
 - `docs/runbooks/`: high latency, error spike, pod crash loop, bad model rollback, Oracle VM lost.
@@ -201,7 +201,7 @@ Latency is the time to generate 32 tokens from a prompt of about 100 tokens, one
 | Delivery | ArgoCD, Argo Rollouts |
 | Observability | Prometheus, Grafana, Loki, Alertmanager, OpenTelemetry |
 | Load testing | k6 |
-| Drift | Evidently |
+| Drift | PSI on Prometheus histograms (`observability/drift.py`) |
 | Secrets | Sealed Secrets |
 | Public demo | Hugging Face Spaces (Docker) |
 
@@ -237,10 +237,10 @@ Makefile
 | Metric | Value |
 |---|---|
 | Model size (ONNX FP32; INT8 not used) | 223 MB (INT8: 57 MB) |
-| Quality (FP32 → INT8) | TBD |
-| p95 latency, 1 user / 50 users | TBD |
-| Max requests per second, 1 pod / autoscaled | TBD |
-| Cold start time | TBD |
+| Quality (FP32 → INT8) | WikiText bits/byte 1.531 → 1.590, LAMBADA 17.6 → 10.8 (ADR 4) |
+| p95 latency for 64 tokens on one pod, 1 user / 50 users | 1.6 s / 23.1 s (laptop) |
+| Max throughput, 1 pod / autoscaled to 4 pods | 1.5 / 3.3 replies of 64 tokens per second (laptop) |
+| Cold start time | about 3 s per container, 8–17 s for a new pod on kind |
 | Time to roll back a bad release | TBD |
 
 ---

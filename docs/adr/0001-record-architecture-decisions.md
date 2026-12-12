@@ -116,3 +116,15 @@ ArgoCD runs in the cluster and polls the repo, so it needs no credentials (the r
 `release.yml` now has contents write permission and, on pushes to `main`, commits the new `sha-<commit>` tag to the overlay. Pushes made with the workflow token do not trigger workflows, so this does not loop. The tag points to an image built from the commit before the bump, which is the one that was just pushed.
 
 Test on kind: syncing the image change promoted through the canary; a broken release committed to the branch was rolled back by the analysis, and `git revert` restored the good one. The cluster used the image loaded into kind, because the GHCR package was private when tested.
+
+# 13. Drift check on Prometheus histograms, no automatic retraining
+
+Status: accepted
+
+The plan for Phase 9 logged a sample of predictions to a store, ran Evidently weekly and started a Kaggle retrain when drift crossed a threshold. Two parts of that do not fit this project. The server never keeps prompt text (Phase 3), so a retrain would train on the same data as before and give essentially the same model; it would be a loop with nothing new going into it. And the measurements worth watching for a text generator (prompt length, reply length, why generation stopped) are already counted per request, so Prometheus can hold their distributions without a new store.
+
+So the server exports those three as histograms and a counter, and `observability/drift.py` compares a window of them with a saved baseline using the population stability index, the usual score for this: under 0.1 no change, 0.1 to 0.25 worth watching, 0.25 or more drift. It runs by hand or from any scheduler with `make drift`; Prometheus keeps 15 days by default, enough for a weekly check.
+
+Test on the compose stack: normal traffic against a normal baseline scored at most 0.024. Shifted traffic (code, long documents, French and Urdu) scored 17.2 on prompt length, while reply length and stop reason stayed below 0.05, because the token cap keeps replies the same length. Input measurements are what caught it.
+
+Retraining comes back if there is new data to train on, for example prompts users choose to share. A retrained model would then go through the existing eval gate and canary like any release, so nothing in serving needs to change for it.
