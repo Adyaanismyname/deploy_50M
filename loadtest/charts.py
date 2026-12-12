@@ -36,7 +36,8 @@ plt.rcParams.update(
 
 
 def summary(path):
-    m = json.load(open(path))["metrics"]
+    with open(path) as f:
+        m = json.load(f)["metrics"]
     ok = m.get("ok_duration", {})
     return {
         "tok_s": m.get("tokens", {}).get("rate", 0),
@@ -61,8 +62,17 @@ def three_panels(title, series, users):
     for label, color, rows in series:
         axes[0].plot(users, [r["tok_s"] for r in rows], "-o", color=color, label=label)
         axes[1].plot(users, [r["p95"] for r in rows], "-o", color=color, label=label)
-        axes[2].plot(users, [r["rejected"] for r in rows], "-o", color=color, label=label)
-    for ax, t in zip(axes, ["Tokens per second", "p95 latency of served requests (s)", "Requests rejected (%)"]):
+        axes[2].plot(
+            users, [r["rejected"] for r in rows], "-o", color=color, label=label
+        )
+    for ax, t in zip(
+        axes,
+        [
+            "Tokens per second",
+            "p95 latency of served requests (s)",
+            "Requests rejected (%)",
+        ],
+    ):
         ax.set_title(t, loc="left")
         ax.set_xscale("log")
         ax.set_xticks(users, [str(u) for u in users])
@@ -77,7 +87,14 @@ def three_panels(title, series, users):
 def exp1():
     users = [1, 3, 10, 50, 100]
     rows = [summary(f"{RES}/exp1/vus{u}.json") for u in users]
-    save(three_panels("One pod (2 CPUs, 2 workers) under fixed concurrency", [("one pod", BLUE, rows)], users), "exp1_concurrency")
+    save(
+        three_panels(
+            "One pod (2 CPUs, 2 workers) under fixed concurrency",
+            [("one pod", BLUE, rows)],
+            users,
+        ),
+        "exp1_concurrency",
+    )
     return dict(zip(users, rows))
 
 
@@ -101,7 +118,13 @@ def exp3():
     users = [32, 64]
     data = {s: [summary(f"{RES}/exp3/{s}_vus{u}.json") for u in users] for s in shapes}
     fig, axes = plt.subplots(1, 2, figsize=(10, 3.6))
-    fig.suptitle("Same 8 CPUs, split into pods of different sizes", color=INK, fontsize=12, x=0.01, ha="left")
+    fig.suptitle(
+        "Same 8 CPUs, split into pods of different sizes",
+        color=INK,
+        fontsize=12,
+        x=0.01,
+        ha="left",
+    )
     width = 0.26
     for i, (s, n, c) in enumerate(zip(shapes, names, colors)):
         xs = [j + (i - 1) * (width + 0.02) for j in range(len(users))]
@@ -109,7 +132,15 @@ def exp3():
             vals = [r[key] for r in data[s]]
             ax.bar(xs, vals, width, color=c, label=n)
             for x, v in zip(xs, vals):
-                ax.text(x, v, f"{v:.0f}" if key == "tok_s" else f"{v:.1f}", ha="center", va="bottom", color=INK, fontsize=8)
+                ax.text(
+                    x,
+                    v,
+                    f"{v:.0f}" if key == "tok_s" else f"{v:.1f}",
+                    ha="center",
+                    va="bottom",
+                    color=INK,
+                    fontsize=8,
+                )
     for ax, t in zip(axes, ["Tokens per second", "p95 latency of served requests (s)"]):
         ax.set_title(t, loc="left")
         ax.set_xticks(range(len(users)), [f"{u} users" for u in users])
@@ -122,7 +153,8 @@ def exp3():
 
 def series(name):
     path = f"{RES}/exp4/{name}.json"
-    result = json.load(open(path))["data"]["result"]
+    with open(path) as f:
+        result = json.load(f)["data"]["result"]
     if not result:
         return [], []
     vals = result[0]["values"]
@@ -132,7 +164,7 @@ def series(name):
 def exp4():
     if not os.path.exists(f"{RES}/exp4/replicas.json"):
         return None
-    t_rep, rep = series("replicas")
+    t_rep, _ = series("replicas")
     t0 = t_rep[0]
     panels = [
         ("Ready pods", "replicas", BLUE, None),
@@ -141,7 +173,13 @@ def exp4():
         ("First-token p95 (s), SLO 2 s", "ttft_p95", BLUE, 2),
     ]
     fig, axes = plt.subplots(len(panels), 1, figsize=(10, 9), sharex=True)
-    fig.suptitle("Autoscaling under the ramp test (KEDA, 1 to 4 pods)", color=INK, fontsize=12, x=0.01, ha="left")
+    fig.suptitle(
+        "Autoscaling under the ramp test (KEDA, 1 to 4 pods)",
+        color=INK,
+        fontsize=12,
+        x=0.01,
+        ha="left",
+    )
     out = {}
     for ax, (title, name, color, slo) in zip(axes, panels):
         ts, vs = series(name)
@@ -157,11 +195,13 @@ def exp4():
     save(fig, "exp4_autoscaling")
     starts = []
     seen = set()
-    for line in open(f"{RES}/exp4/pods.txt"):
+    with open(f"{RES}/exp4/pods.txt") as f:
+        lines = f.readlines()
+    for line in lines:
         parts = line.split()
         if len(parts) == 4 and parts[2] == "True" and parts[0] not in seen:
-            created = datetime.fromisoformat(parts[1].replace("Z", "+00:00")).timestamp()
-            ready = datetime.fromisoformat(parts[3].replace("Z", "+00:00")).timestamp()
+            created = datetime.fromisoformat(parts[1]).timestamp()
+            ready = datetime.fromisoformat(parts[3]).timestamp()
             if created >= t0:
                 seen.add(parts[0])
                 starts.append(ready - created)
@@ -170,15 +210,29 @@ def exp4():
 
 
 def exp5():
-    rows = [line.strip().split(",") for line in open(f"{RES}/exp5/cold_start.csv")][1:]
-    sizes = [int(x) / 1e6 for x in open(f"{RES}/exp5/image_sizes.txt").read().split()]
-    data = {v: [float(s) for var, _, s in rows if var == v] for v in ["mounted", "baked"]}
+    with open(f"{RES}/exp5/cold_start.csv") as f:
+        rows = [line.strip().split(",") for line in f][1:]
+    with open(f"{RES}/exp5/image_sizes.txt") as f:
+        sizes = [int(x) / 1e6 for x in f.read().split()]
+    data = {
+        v: [float(s) for var, _, s in rows if var == v] for v in ["mounted", "baked"]
+    }
     fig, ax = plt.subplots(figsize=(7, 2.6))
-    labels = [f"weights mounted\n(image {sizes[0]:.0f} MB)", f"weights baked in\n(image {sizes[1]:.0f} MB)"]
+    labels = [
+        f"weights mounted\n(image {sizes[0]:.0f} MB)",
+        f"weights baked in\n(image {sizes[1]:.0f} MB)",
+    ]
     for i, (v, c) in enumerate(zip(data, [BLUE, ORANGE])):
         ax.plot(data[v], [i] * len(data[v]), "o", color=c, alpha=0.8)
         med = sorted(data[v])[len(data[v]) // 2]
-        ax.text(max(data[v]) + 0.08, i, f"median {med:.2f} s", va="center", color=INK, fontsize=9)
+        ax.text(
+            max(data[v]) + 0.08,
+            i,
+            f"median {med:.2f} s",
+            va="center",
+            color=INK,
+            fontsize=9,
+        )
     ax.set_yticks([0, 1], labels)
     ax.set_ylim(-0.6, 1.6)
     ax.set_xlim(0, max(max(v) for v in data.values()) + 1)
@@ -190,4 +244,16 @@ def exp5():
 
 
 if __name__ == "__main__":
-    print(json.dumps({"exp1": exp1(), "exp2": exp2(), "exp3": exp3(), "exp4": exp4(), "exp5": exp5()}, indent=1, default=lambda x: round(x, 2)))
+    print(
+        json.dumps(
+            {
+                "exp1": exp1(),
+                "exp2": exp2(),
+                "exp3": exp3(),
+                "exp4": exp4(),
+                "exp5": exp5(),
+            },
+            indent=1,
+            default=lambda x: round(x, 2),
+        )
+    )
